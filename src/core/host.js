@@ -6,7 +6,7 @@ const path = require('path');
 const dgram = require('dgram');
 const { EventEmitter } = require('events');
 const { Auth } = require('./auth');
-const { Server } = require('./server');
+const { Server, isHome } = require('./server');
 const { Input } = require('./input');
 const upnp = require('./upnp');
 const { certificate } = require('./certificate');
@@ -57,7 +57,7 @@ class Host extends EventEmitter {
     const { safeStorage } = electron;
     const sealed = () => safeStorage.isEncryptionAvailable();
     this.auth = new Auth(dataDir, {
-      isHome: require('./server').isHome,
+      isHome,
       vault: {
         seal: (s) => (sealed() ? 'enc:' + safeStorage.encryptString(s).toString('base64') : s),
         open: (s) => (s.startsWith('enc:') ? safeStorage.decryptString(Buffer.from(s.slice(4), 'base64')) : s),
@@ -134,6 +134,7 @@ class Host extends EventEmitter {
       this.sendMonitors();
       return this.startCapture();
     }
+    if (m.t === 'ping') return this.server.send({ t: 'pong' });
     if (m.t === 'stop') {
       this.watching = false;
       this.input.release();
@@ -231,8 +232,9 @@ class Host extends EventEmitter {
     if (n !== this.generation || !this.server.live) return win.destroy();
     this.capture = win;
     // Capturing needs to look like it was asked for by a click.
-    return win.webContents.executeJavaScript(`start(${n}, ${JSON.stringify({ ...this.quality, sound: this.quality.sound && process.platform === 'win32' })})`, true).catch(() => {});
+    return win.webContents.executeJavaScript(`start(${n}, ${JSON.stringify({ ...this.quality, sound: this.quality.sound && process.platform === 'win32', away: !this.atHome() })})`, true).catch(() => {});
   }
+  atHome() { return !this.server.live || isHome(this.server.live.ip); }
   stopCapture() {
     this.generation++;
     this.capture?.destroy();

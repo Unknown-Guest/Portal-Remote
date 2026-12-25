@@ -2,7 +2,11 @@
 let pc, sender, track, quality, n = 0, waiting = [];
 
 // Sharp text keeps every pixel; the others keep the frame rate up.
-const keeps = (q) => (q.preset === 'smooth' ? ['motion', 'maintain-framerate'] : q.preset === 'sharp' ? ['detail', 'maintain-resolution'] : ['motion', 'balanced']);
+// Away from home nothing is held fixed: holding the resolution on a slow line stops the picture moving.
+const keeps = (q) => (q.preset === 'smooth' ? ['motion', 'maintain-framerate'] : q.preset === 'sharp' ? ['detail', q.away ? 'balanced' : 'maintain-resolution'] : ['motion', 'balanced']);
+// A home internet line sends far slower than home wifi.
+const AWAY_MBPS = 12;
+const limit = (q) => (q.away ? Math.min(q.mbps, AWAY_MBPS) : q.mbps);
 
 async function tune() {
   if (!sender) return;
@@ -12,7 +16,7 @@ async function tune() {
   if (!params.encodings?.length) return;
   params.degradationPreference = keep;
   const height = track.getSettings().height || 1080;
-  Object.assign(params.encodings[0], { maxBitrate: quality.mbps * 1e6, maxFramerate: quality.fps, scaleResolutionDownBy: quality.height ? Math.max(1, height / quality.height) : 1 });
+  Object.assign(params.encodings[0], { maxBitrate: limit(quality) * 1e6, maxFramerate: quality.fps, scaleResolutionDownBy: quality.height ? Math.max(1, height / quality.height) : 1 });
   await sender.setParameters(params);
 }
 
@@ -25,7 +29,7 @@ function prefer(transceiver) {
 
 // Without these the picture starts blurry while the speed is worked out, and sound is mono.
 function boost(sdp) {
-  const start = Math.min(12000, Math.round(quality.mbps * 500));
+  const start = quality.away ? 1500 : Math.min(12000, Math.round(quality.mbps * 500));
   let kind = '';
   const lines = sdp.split('\r\n');
   const wanted = new Map();
@@ -72,7 +76,7 @@ async function start(generation, wanted) {
 
 main.on(async (m) => {
   try {
-    if (m.t === 'quality') { quality = { ...m.quality, sound: quality.sound }; await tune(); }
+    if (m.t === 'quality') { quality = { ...m.quality, sound: quality.sound, away: quality.away }; await tune(); }
     else if (m.t === 'answer' && pc) {
       await pc.setRemoteDescription({ type: 'answer', sdp: boost(m.sdp) });
       for (const c of waiting.splice(0)) await pc.addIceCandidate(c).catch(() => {});

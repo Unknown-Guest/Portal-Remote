@@ -155,6 +155,21 @@ app.whenReady().then(async () => {
     const press = (scope, text) => run(viewer, `[...document.querySelectorAll('${scope} button')].find((b)=>b.textContent===${JSON.stringify(text)}).click()`);
     const playing = () => run(viewer, '(()=>{const v=document.querySelector("video");return v.videoWidth&&v.currentTime>0.5})()');
 
+    // A still screen is left alone, and a picture that stops arriving is set up again by itself.
+    const steady = host.generation;
+    await sleep(14000);
+    assert.strictEqual(host.generation, steady, 'a still picture was restarted');
+    host.stopCapture();
+    await until('picture restarted', () => host.capture && host.generation > steady + 1, 40000);
+    await until('picture back', () => run(viewer, 'document.querySelector("#status").textContent==="" && document.querySelector("video").currentTime>0.3'), 30000);
+    console.log('a stalled picture comes back');
+    assert.ok(!(await run(viewer, `[...document.querySelectorAll('#bar button')].some((b)=>b.textContent==='Home')`)));
+    await run(viewer, `[...document.querySelectorAll('#bar button')].find((b)=>b.textContent==='Disconnect').click()`);
+    await until('back on the home page', () => !host.watching && !host.capture);
+    assert.ok(host.server.live && await run(viewer, '!document.querySelector("#home").hidden && document.querySelector("#leave").textContent==="Log out"'));
+    await click('#connect');
+    await until('screen again', () => run(viewer, 'document.querySelector("video").currentTime>0.3'), 30000);
+
     // Picture settings: a new mode restarts the capture with another video format and the picture comes back.
     await press('#bar', 'Picture');
     await run(viewer, `[...document.querySelectorAll('#panel .switch')].find((d)=>d.textContent==='Stats').querySelector('input').click()`);
@@ -260,7 +275,9 @@ app.whenReady().then(async () => {
     await phoneShot('11-phone-keys');
     assert.ok(await run(viewer, 'document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll("#session button")].every((b)=>b.scrollWidth <= b.clientWidth + 1)'), 'something is cut off on the phone');
     await run(viewer, `[...document.querySelectorAll('#bar button')].find((b)=>b.textContent==='Disconnect').click()`);
-    await until('disconnected from the device', () => !host.server.live);
+    await until('home on the phone again', () => run(viewer, '!document.querySelector("#home").hidden'));
+    await click('#leave');
+    await until('logged out from the device', () => !host.server.live);
     await until('form', () => run(viewer, '!document.querySelector("#form").hidden'));
     await phoneShot('12-phone-sign-in');
     await run(admin, 'draw(true)');

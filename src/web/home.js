@@ -128,7 +128,7 @@ const fromHome = {
 };
 
 for (const h of document.querySelectorAll('h2[data-icon]')) h.prepend(icon(h.dataset.icon));
-label($('#leave'), 'power', 'Disconnect');
+label($('#leave'), 'logout', 'Log out');
 label($('#connect'), 'screen', 'Control screen');
 label($('#again'), 'refresh', 'Refresh');
 label($('#settings'), 'picture', 'Picture');

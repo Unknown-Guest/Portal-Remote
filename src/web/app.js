@@ -26,7 +26,7 @@ const quality = { preset: 'sharp', height: 0, fps: 60, mbps: 40, sound: true, sp
 try { Object.assign(quality, JSON.parse(store('quality') || '{}')); } catch { /* start fresh */ }
 let muted = store('muted') === '1', ownPointer = store('pointer') === '1', showStats = store('stats') === '1', panel = '', noSound = false;
 
-let state = {}, ws = null, pc = null, offer = 0, queued = [], monitors = [], monitor = 0, retries = 0, watchdog = 0, poll = 0;
+let state = {}, heard = 0, ws = null, pc = null, offer = 0, queued = [], monitors = [], monitor = 0, retries = 0, watchdog = 0, poll = 0;
 const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
 const controls = control({ stage: $('#stage'), video: $('#video'), typing: $('#typing'), send, options });
 
@@ -94,10 +94,12 @@ function open() {
   if (ws) return;
   const socket = new WebSocket(`wss://${location.host}/ws`);
   ws = socket;
+  heard = Date.now();
   let ended = '';
   socket.onopen = () => (view === 'session' ? watch() : fromHome.ready());
   socket.onmessage = async (e) => {
     retries = 0;
+    heard = Date.now();
     const m = JSON.parse(e.data);
     if (m.t === 'offer') { if (view === 'session') await answer(m); }
     else if (m.t === 'ice' && m.n === offer) {
@@ -109,23 +111,59 @@ function open() {
     else if (m.t === 'clip') { const box = $(view === 'session' ? '#clip' : '#homeclip textarea'); if (box) { box.value = m.s; box.select(); navigator.clipboard?.writeText(m.s).catch(() => {}); note('RECEIVED'); } }
     else if (m.t === 'clip-done') note('SENT');
     else if (m.t === 'nosound') { noSound = true; drawBar(); }
-    else fromHome.message(m);
+    else if (m.t !== 'pong') fromHome.message(m);
   };
-  socket.onclose = async () => {
+  socket.onclose = () => {
     if (ws !== socket) return;
     ws = null;
     closeScreen();
     fromHome.lost();
-    if (ended) return start(ended === 'replaced' ? 'ANOTHER DEVICE CONNECTED' : 'DISCONNECTED').then(() => ended === 'replaced' && stayOut());
-    state = await api('/api/state').catch(() => ({}));
-    if (state.signedIn && retries++ < 5) {
-      if (view === 'session') $('#status').textContent = 'RECONNECTING';
-      setTimeout(() => (view === 'home' || view === 'session') && open(), 1000);
-      return undefined;
-    }
-    return start('CONNECTION LOST').catch(() => show('form', 'CANNOT REACH THE PC'));
+    if (ended) start(ended === 'replaced' ? 'ANOTHER DEVICE CONNECTED' : 'DISCONNECTED').then(() => ended === 'replaced' && stayOut());
+    else reconnect();
   };
 }
+// Keeps trying while the PC cannot be reached, and only asks to sign in again when the PC says so.
+async function reconnect() {
+  if (view !== 'home' && view !== 'session') return;
+  if (view === 'session') $('#status').textContent = 'RECONNECTING';
+  const now = await api('/api/state').catch(() => null);
+  if (ws || (view !== 'home' && view !== 'session')) return;
+  if (now?.ok && !now.signedIn) { start('SIGNED OUT'); return; }
+  if (now?.ok) { state = now; open(); return; }
+  if (retries++ < 40) setTimeout(reconnect, Math.min(5000, 1000 * retries));
+  else show('form', 'CANNOT REACH THE PC');
+}
+// A connection can die without either end being told, mostly over mobile and away from home.
+setInterval(() => {
+  if (!ws || ws.readyState !== 1 || (view !== 'home' && view !== 'session')) return;
+  if (!document.hidden && Date.now() - heard > 20000) {
+    const socket = ws;
+    ws = null;
+    socket.close();
+    closeScreen();
+    fromHome.lost();
+    reconnect();
+  } else send({ t: 'ping' });
+}, 4000);
+// The same for the picture: when nothing has arrived for a while it is set up again.
+let flow = { bytes: 0, at: 0 };
+function restart() {
+  flow = { bytes: 0, at: Date.now() };
+  $('#status').textContent = 'RECONNECTING';
+  send({ t: 'ready', quality });
+}
+setInterval(async () => {
+  if (view !== 'session' || !pc || document.hidden || ws?.readyState !== 1) { flow.at = Date.now(); return; }
+  const peer = pc;
+  const report = await peer.getStats().catch(() => null);
+  if (pc !== peer || !report) return;
+  let bytes = 0;
+  for (const r of report.values()) if (r.type === 'inbound-rtp' && r.kind === 'video') bytes = r.bytesReceived;
+  if (bytes > flow.bytes || bytes < flow.bytes) {
+    flow = { bytes, at: Date.now() };
+    if ($('#status').textContent) $('#status').textContent = '';
+  } else if (Date.now() - flow.at > (peer.connectionState === 'failed' ? 2000 : 9000)) restart();
+}, 2000);
 // Another device took over: taking it straight back would leave the two fighting over the PC.
 function stayOut() {
   const socket = ws;
@@ -137,6 +175,7 @@ function stayOut() {
 // --- watching the screen ---
 function watch() {
   noSound = false;
+  flow = { bytes: 0, at: Date.now() };
   $('#status').textContent = 'CONNECTING';
   clearTimeout(tuck);
   $('#bar').hidden = false;
@@ -227,7 +266,6 @@ function drawBar() {
   const silent = muted || $('#video').muted;
   const opens = (name, id, label) => item(name, label, () => { panel = panel === id ? '' : id; clearTimeout(tuck); drawPanel(); drawBar(); }, { className: panel === id ? 'on' : '' });
   $('#bar').replaceChildren(...[
-    item('home', 'Home', back),
     opens('picture', 'picture', 'Picture'),
     item(silent || noSound ? 'muted' : 'sound', noSound ? 'No sound' : silent ? 'Muted' : 'Sound', () => {
       muted = !silent;
@@ -249,7 +287,7 @@ function drawBar() {
     monitors.length > 1 && item('screen', `Screen ${monitor + 1}`, () => send({ t: 'monitor', i: (monitor + 1) % monitors.length })),
     document.fullscreenEnabled && item('full', 'Full screen', fullscreen),
     item('camera', 'Screenshot', screenshot),
-    item('power', 'Disconnect', signOut, { className: 'danger' }),
+    item('close', 'Disconnect', back, { className: 'danger' }),
   ].filter(Boolean));
 }
 

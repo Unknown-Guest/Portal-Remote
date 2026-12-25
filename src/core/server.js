@@ -187,14 +187,15 @@ class Server extends EventEmitter {
   connect(ws, { device, ip, token }) {
     // One device at a time: the newest takes over.
     this.drop('replaced');
-    const live = { ws, device, ip, token, since: Date.now(), alive: true };
+    const live = { ws, device, ip, token, since: Date.now(), missed: 0 };
     this.live = live;
     const beat = setInterval(() => {
-      if (!live.alive || !this.auth.sessionFor(token)) return ws.terminate();
-      live.alive = false;
+      // A busy connection away from home can be slow to answer, so it gets a few chances.
+      if (live.missed >= 3 || !this.auth.sessionFor(token)) return ws.terminate();
+      live.missed++;
       ws.ping();
     }, 5000);
-    ws.on('pong', () => { live.alive = true; });
+    ws.on('pong', () => { live.missed = 0; });
     ws.on('error', () => ws.terminate());
     ws.on('message', (data) => {
       if (this.live !== live) return;

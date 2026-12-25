@@ -14,6 +14,7 @@ const PATHS = {
   play: 'M4 5l9 7-9 7zM16 5v14M20 5v14', next: 'M5 5l10 7-10 7zM18 5v14', previous: 'M19 5l-9 7 9 7zM6 5v14', quieter: 'M4 9h4l5-4v14l-5-4H4zM16 12h5', louder: 'M4 9h4l5-4v14l-5-4H4zM16 12h6M19 9v6',
   upload: 'M12 16V4M7 9l5-5 5 5M4 17v3h16v-3', download: 'M12 4v12M7 11l5 5 5-5M4 17v3h16v-3', lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3', sleep: 'M19 14.500A8 8 0 1 1 9.500 5a6.500 6.500 0 0 0 9.500 9.500z',
   overview: 'M4 4h16v16H4zM8 8h8v8H8z', devices: 'M3 5h13v10H3zM7 19h5M9.500 15v4M18 9h3v11h-3z', activity: 'M3 12h4l3-8 4 16 3-8h4', sliders: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6h4V4zM6 14v6h4v-6z',
+  logout: 'M10 4H4v16h6M16 8l4 4-4 4M20 12H9',
   signin: 'M14 4h6v16h-6M8 8l4 4-4 4M12 12H3',
 };
 function icon(name) {
