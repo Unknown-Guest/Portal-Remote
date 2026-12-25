@@ -43,6 +43,8 @@ Files go to and from `Downloads\Portal Remote` on the PC, up to 4 GB each. Nothi
 
 While someone is connected the app stays on the PC's taskbar with a red dot, the tray icon turns red, and closing the window only minimises it.
 
+**Stretch to fit** (under Picture) is off by default: the PC's screen is never drawn bigger than it is, which would blur it.
+
 ## Controls
 
 | | Touch | Trackpad |

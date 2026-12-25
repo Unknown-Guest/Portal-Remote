@@ -24,7 +24,7 @@ const options = { trackpad: store('trackpad') === '1', game: false };
 const PRESETS = { sharp: { height: 0, mbps: 40 }, balanced: { height: 0, mbps: 25 }, smooth: { height: 1080, mbps: 20 } };
 const quality = { preset: 'sharp', height: 0, fps: 60, mbps: 40, sound: true, speakers: true };
 try { Object.assign(quality, JSON.parse(store('quality') || '{}')); } catch { /* start fresh */ }
-let muted = store('muted') === '1', ownPointer = store('pointer') === '1', showStats = store('stats') === '1', panel = '', noSound = false;
+let muted = store('muted') === '1', ownPointer = store('pointer') === '1', stretch = store('stretch') === '1', showStats = store('stats') === '1', panel = '', noSound = false;
 
 let state = {}, heard = 0, ws = null, pc = null, offer = 0, queued = [], monitors = [], monitor = 0, retries = 0, watchdog = 0, poll = 0;
 const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
@@ -322,6 +322,15 @@ function flip(label, checked, onchange) {
 // The PC's pointer is part of the picture and trails a little, so this device's own is hidden over it.
 function pointer() { $('#stage').classList.toggle('solo', !ownPointer); }
 pointer();
+// Stretching the PC's picture to fill a bigger window blurs it, so by default it is never shown larger than it is.
+function fitVideo() {
+  const video = $('#video');
+  const exact = !stretch && !touch && video.videoWidth;
+  video.style.maxWidth = exact ? `${video.videoWidth / devicePixelRatio}px` : '';
+  video.style.maxHeight = exact ? `${video.videoHeight / devicePixelRatio}px` : '';
+}
+$('#video').addEventListener('resize', fitVideo);
+window.addEventListener('resize', fitVideo);
 function picture() {
   const speed = el('input', { type: 'range', min: 3, max: 80, value: quality.mbps, ariaLabel: 'Speed limit' });
   const shown = el('span', { className: 'label-small', textContent: `Speed limit \u00b7 ${quality.mbps} Mbps` });
@@ -334,6 +343,7 @@ function picture() {
     el('div', { className: 'choice' }, shown, speed),
     flip('Sound', quality.sound, (sound) => change({ sound })),
     flip('PC speakers', quality.speakers, (speakers) => change({ speakers })),
+    !touch && flip('Stretch to fit', stretch, (on) => { stretch = on; store('stretch', on ? '1' : '0'); fitVideo(); }),
     !touch && flip('Second pointer', ownPointer, (on) => { ownPointer = on; store('pointer', on ? '1' : '0'); pointer(); }),
     flip('Stats', showStats, (on) => { showStats = on; store('stats', on ? '1' : '0'); $('#stats').hidden = !on; }),
   ].filter(Boolean);

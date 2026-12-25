@@ -182,6 +182,14 @@ app.whenReady().then(async () => {
     await until('picture in smooth mode', playing, 30000);
     await press('#panel', '720p');
     await until('720p picture', () => run(viewer, 'document.querySelector("video").videoHeight===720'), 30000);
+    // A picture smaller than the window is shown at its own size, unless asked to fill it.
+    const shownAt = () => run(viewer, '(()=>{const v=document.querySelector("video");return Math.round(v.getBoundingClientRect().height*devicePixelRatio)})()');
+    const windowHeight = await run(viewer, 'Math.round(document.querySelector("#stage").clientHeight*devicePixelRatio)');
+    assert.strictEqual(await shownAt(), Math.min(720, windowHeight));
+    const stretchSwitch = () => run(viewer, `[...document.querySelectorAll('#panel .switch')].find((d)=>d.textContent==='Stretch to fit').querySelector('input').click()`);
+    await stretchSwitch();
+    assert.strictEqual(await shownAt(), windowHeight);
+    await stretchSwitch();
     console.log('picture settings work');
 
     await press('#bar', 'Shortcuts');
