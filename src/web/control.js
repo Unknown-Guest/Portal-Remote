@@ -16,13 +16,15 @@ function control({ stage, video, typing, send, options }) {
   const click = (b, point) => { send({ t: 'md', b, ...point }); send({ t: 'mu', b }); };
 
   // --- mouse ---
-  let move = null, frame = 0;
+  let move = null, last = 0, timer = 0;
+  // Sent straight away, and no more than 250 times a second.
+  const flush = () => { timer = 0; last = performance.now(); if (move) send({ t: 'mm', ...move }); move = null; };
   const locked = () => document.pointerLockElement === stage;
   stage.addEventListener('mousemove', (e) => {
     if (locked()) return send({ t: 'mr', dx: e.movementX, dy: e.movementY });
     move = at(e.clientX, e.clientY);
-    // At most one position for each frame drawn.
-    frame ||= requestAnimationFrame(() => { frame = 0; if (move) send({ t: 'mm', ...move }); });
+    if (performance.now() - last >= 4) { clearTimeout(timer); flush(); }
+    else timer ||= setTimeout(flush, 4);
     return undefined;
   });
   stage.addEventListener('mousedown', (e) => {
@@ -32,6 +34,8 @@ function control({ stage, video, typing, send, options }) {
       try { stage.requestPointerLock({ unadjustedMovement: true })?.catch(() => stage.requestPointerLock()); } catch { stage.requestPointerLock(); }
       return;
     }
+    clearTimeout(timer);
+    timer = 0;
     move = null;
     send({ t: 'md', b: e.button, ...(locked() ? {} : at(e.clientX, e.clientY)) });
   });

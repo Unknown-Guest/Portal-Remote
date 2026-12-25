@@ -34,7 +34,7 @@ function start() {
   let backend;
   try { backend = require('./core/win32').win32(); } catch (err) {
     dialog.showErrorBox('Portal Remote', `Mouse and keyboard control could not start: ${err.message}`);
-    backend = { move() {}, moveBy() {}, button() {}, wheel() {}, key() {}, text() {} };
+    backend = { move() {}, moveBy() {}, button() {}, wheel() {}, key() {}, virtualKey() {}, text() {} };
   }
   host = new Host({ electron, dataDir, backend });
 
@@ -73,6 +73,7 @@ function start() {
   const api = makeApi({
     host, updates, QRCode,
     copy: (text) => clipboard.writeText(text),
+    openFolder: () => { require('fs').mkdirSync(host.files.dir, { recursive: true }); electron.shell.openPath(host.files.dir); },
     startup: { get: () => app.getLoginItemSettings(loginItem).openAtLogin, set: (openAtLogin) => app.setLoginItemSettings({ ...loginItem, openAtLogin }) },
     install: () => { quitting = true; require('electron-updater').autoUpdater.quitAndInstall(true, true); },
   });
@@ -83,6 +84,7 @@ function start() {
 
   host.on('change', () => { trayMenu(); if (!win.isDestroyed()) win.webContents.send('change'); });
   host.on('disconnected', () => shown.disconnected());
+  host.on('received', (name) => new Notification({ title: 'Portal Remote', body: `Received ${name}`, icon }).show());
   host.on('connected', (live) => {
     shown.connected(live);
     new Notification({ title: 'Portal Remote', body: `${live.device.name} connected from ${live.ip}`, icon }).show();

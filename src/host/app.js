@@ -1,6 +1,6 @@
 const $ = (s) => document.querySelector(s);
 const call = (name, ...args) => window.host.call(name, ...args);
-let state = null, view = 'home', enrol = null, shown = '';
+let state = null, tab = 'overview', enrol = null, shown = '';
 
 // Text is always added as text, never as HTML: device names come from other machines.
 function el(tag, props = {}, ...kids) {
@@ -20,7 +20,7 @@ const safely = (fn) => async (e) => {
   try { await fn(e); } catch (err) { toast(err.message); }
 };
 const btn = (name, label, onclick, props = {}) => el('button', { type: 'button', ...props, onclick: safely(onclick) }, icon(name), el('span', {}, label));
-const card = (title, ...kids) => el('section', { className: 'card' }, el('h2', {}, title), ...kids);
+const card = (name, title, ...kids) => el('section', { className: 'card' }, el('h2', {}, icon(name), title), ...kids);
 const item = (main, small, ...side) => el('div', { className: 'item' }, el('div', { className: 'grow' }, main, small ? el('small', {}, small) : null), ...side);
 const when = (t) => new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 function toggle(checked, onchange, label, disabled = false) {
@@ -69,48 +69,83 @@ async function setup() {
   main.replaceChildren(el('div', { className: 'setup' }, authenticatorForm(() => draw(true))));
 }
 
-// --- the normal page ---
-function home() {
+// --- the normal pages ---
+const save = (change) => call('settings', { enabled: state.enabled, outside: state.outside, trusted: state.trusted, port: state.port, ...change });
+const portal = (...kids) => el('div', { className: 'gate' }, el('div', { className: 'portal', ariaHidden: 'true' }, ...[1, 2, 3, 4, 5].map(() => el('i'))), el('div', { className: 'inside' }, ...kids));
+
+// The top of the first page: whether the PC can be reached, or who is using it.
+function status() {
   const s = state;
-  const busy = !!s.connected;
-  const port = el('input', { type: 'number', className: 'short', value: s.port, ariaLabel: 'Port', disabled: busy });
-  const save = (change) => call('settings', { enabled: s.enabled, outside: s.outside, trusted: s.trusted, port: s.port, ...change });
-  port.onchange = safely(async () => { await save({ port: port.value }); await draw(true); });
-  const address = (label, url) => (url ? item(el('span', { className: 'value' }, url), label, btn('link', 'Copy', () => call('copy', url))) : null);
-
-  const connected = busy && el('section', { className: 'card wide alert' }, el('h2', {}, 'Connected'),
-    item(el('span', {}, `${s.connected.name} \u00b7 ${s.connected.ip}`), `since ${when(s.connected.since)}`, btn('close', 'Disconnect', async () => { await call('disconnect'); }, { className: 'danger' })));
-
-  const access = card('Remote access',
-    item(el('span', {}, el('span', { className: `dot${s.on ? ' on' : ''}` }), ` ${s.on ? 'ON' : 'OFF'}`), null, toggle(s.enabled, (enabled) => save({ enabled }), 'Remote access', busy)),
-    item('Outside your network', null, toggle(s.outside, (outside) => save({ outside }), 'Outside your network', busy)),
-    item('Trusted certificate', s.trust === 'GETTING' ? 'Getting' : s.trustedUntil ? `Until ${when(s.trustedUntil)}` : null, toggle(s.trusted, (trusted) => save({ trusted }), 'Trusted certificate', busy || !s.outside)),
-    s.trusted && s.trustedError ? el('div', { className: 'error' }, s.trustedError) : null,
-    item('Port', null, port),
-    item('Start with Windows', null, toggle(s.startup, (on) => call('startup', on), 'Start with Windows', busy)),
-    s.error ? el('div', { className: 'error' }, s.error) : null);
-
-  const addresses = card('Address',
-    address('Home', s.home), address('Away', s.away),
-    s.outside && s.routerError ? item(el('span', { className: 'bad' }, s.routerError), 'Away') : null,
-    !s.home ? el('div', { className: 'empty' }, 'Off') : null,
-    s.fingerprint && s.on ? item(el('span', { className: 'print' }, s.fingerprint), 'Certificate') : null);
-
-  const devices = card('Devices', s.devices.length
-    ? s.devices.map((d) => item(el('span', {}, d.name), `${d.ip} \u00b7 ${when(d.seen)}`, btn('trash', 'Remove', () => confirmRemove(d), { className: 'danger', disabled: busy })))
-    : el('div', { className: 'empty' }, 'None'));
-
-  const security = card('Security',
-    item('Password', null, btn('key', 'Change', () => changePassword(), { disabled: busy })),
-    item('Authenticator', null, btn('refresh', 'Replace', () => changeAuthenticator(), { disabled: busy })),
-    item('Version', `${s.update.version}${s.update.status ? ` \u00b7 ${s.update.status}` : ''}`,
-      s.update.ready ? btn('refresh', 'Restart and update', () => call('updateInstall'), { disabled: busy }) : btn('refresh', 'Check', async () => { await call('updateCheck'); await draw(true); })));
-
-  const log = el('section', { className: 'card wide' }, el('h2', {}, 'Sign-ins'), s.signins.length
-    ? s.signins.slice(0, 10).map((x) => item(el('span', { className: x.result === 'wrong' || x.result === 'denied' ? 'bad' : '' }, `${x.name} \u00b7 ${x.result.toUpperCase()}`), `${x.ip} \u00b7 ${when(x.time)}`))
-    : el('div', { className: 'empty' }, 'None'));
-
-  $('#main').replaceChildren(el('div', { className: 'grid' }, connected, access, addresses, devices, security, log));
+  if (s.connected) {
+    return el('section', { className: 'hero alert' }, portal(el('strong', {}, 'Live')),
+      el('div', { className: 'grow' }, el('h2', {}, 'Connected'), el('div', { className: 'who' }, s.connected.name), el('small', {}, `${s.connected.ip} \u00b7 since ${when(s.connected.since)}`),
+        btn('close', 'Disconnect', async () => { await call('disconnect'); }, { className: 'danger big' })));
+  }
+  return el('section', { className: `hero${s.on ? '' : ' dim'}` }, portal(el('strong', {}, s.on ? 'On' : 'Off')),
+    el('div', { className: 'grow' }, el('h2', {}, 'Remote access'), el('div', { className: 'who' }, s.on ? 'Ready' : 'Off'),
+      item('Reachable', null, toggle(s.enabled, (enabled) => save({ enabled }), 'Remote access')),
+      item('Outside your network', null, toggle(s.outside, (outside) => save({ outside }), 'Outside your network')),
+      s.error ? el('div', { className: 'error' }, s.error) : null));
+}
+function address(label, url, code, ...below) {
+  const qr = el('div', { className: 'code' });
+  qr.innerHTML = code || ''; // drawn by this app from its own address
+  return el('section', { className: 'card address' }, el('h2', {}, icon('link'), label),
+    url ? el('div', { className: 'row' }, qr, el('div', { className: 'grow stack' }, el('div', { className: 'value' }, url), btn('link', 'Copy', () => call('copy', url))))
+      : el('div', { className: 'empty' }, 'Off'),
+    ...below);
+}
+const PAGES = {
+  overview() {
+    const s = state;
+    // When the router will not open the ports itself, these are what to forward, and where to.
+    const byHand = s.outside && s.routerError ? [el('div', { className: 'error' }, s.routerError),
+      ...s.forward.map((port) => el('div', { className: 'forward' }, el('span', {}, port), el('span', {}, s.lanIp))),
+      btn('refresh', 'Try again', async () => { await call('retry'); await draw(true); }, { disabled: !!s.connected })] : [];
+    return [status(), el('div', { className: 'grid' }, address('Home', s.home, s.qr.home), address('Away', s.away, s.qr.away, ...byHand))];
+  },
+  devices() {
+    const busy = !!state.connected;
+    return [card('devices', 'Devices', state.devices.length
+      ? state.devices.map((d) => item(el('span', {}, d.name), `${d.ip} \u00b7 ${when(d.seen)}`, btn('trash', 'Remove', () => confirmRemove(d), { className: 'danger', disabled: busy })))
+      : el('div', { className: 'empty' }, 'None'))];
+  },
+  activity() {
+    return [card('activity', 'Sign-ins', state.signins.length
+      ? state.signins.slice(0, 30).map((x) => item(el('span', { className: x.result === 'wrong' || x.result === 'denied' ? 'bad' : '' }, `${x.name} \u00b7 ${x.result.toUpperCase()}`), `${x.ip} \u00b7 ${when(x.time)}`))
+      : el('div', { className: 'empty' }, 'None'))];
+  },
+  settings() {
+    const s = state;
+    const busy = !!s.connected;
+    const port = el('input', { type: 'number', className: 'short', value: s.port, ariaLabel: 'Port', disabled: busy });
+    port.onchange = safely(async () => { await save({ port: port.value }); await draw(true); });
+    return [
+      card('sliders', 'Access',
+        item('Start with Windows', null, toggle(s.startup, (on) => call('startup', on), 'Start with Windows', busy)),
+        item('Trusted certificate', s.trust === 'GETTING' ? 'Getting' : s.trustedUntil ? `Until ${when(s.trustedUntil)}` : null, toggle(s.trusted, (trusted) => save({ trusted }), 'Trusted certificate', busy || !s.outside)),
+        s.trusted && s.trustedError ? el('div', { className: 'error' }, s.trustedError) : null,
+        item('Port', null, port),
+        item('Files', null, btn('folder', 'Open', () => call('folder'))),
+        s.fingerprint && s.on ? item(el('span', { className: 'print' }, s.fingerprint), 'Certificate') : null),
+      card('key', 'Security',
+        item('Password', null, btn('key', 'Change', () => changePassword(), { disabled: busy })),
+        item('Authenticator', null, btn('refresh', 'Replace', () => changeAuthenticator(), { disabled: busy })),
+        item('Version', `${s.update.version}${s.update.status ? ` \u00b7 ${s.update.status}` : ''}`,
+          s.update.ready ? btn('refresh', 'Restart and update', () => call('updateInstall'), { disabled: busy }) : btn('refresh', 'Check', async () => { await call('updateCheck'); await draw(true); }))),
+    ];
+  },
+};
+const TABS = [['overview', 'Overview', 'overview'], ['devices', 'Devices', 'devices'], ['activity', 'Activity', 'activity'], ['settings', 'Settings', 'sliders']];
+function home() {
+  const nav = $('#nav');
+  nav.hidden = false;
+  nav.replaceChildren(...TABS.map(([id, label, name]) => btn(name, label, async () => { tab = id; await draw(true); $('#main').scrollTop = 0; }, { className: tab === id ? 'on' : '', ariaLabel: label })));
+  // Who is connected, and the way to end it, show on every page.
+  const banner = state.connected && tab !== 'overview'
+    ? el('div', { className: 'banner' }, el('span', { className: 'dot live' }), el('span', { className: 'grow' }, `${state.connected.name} \u00b7 ${state.connected.ip}`),
+      btn('close', 'Disconnect', async () => { await call('disconnect'); }, { className: 'danger' })) : null;
+  $('#main').replaceChildren(...[banner, ...PAGES[tab]()].filter(Boolean));
 }
 function confirmRemove(device) {
   modal(el('h2', {}, `Remove ${device.name}?`), el('div', { className: 'row' }, btn('close', 'Cancel', closeModal),

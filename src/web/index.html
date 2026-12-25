@@ -12,7 +12,8 @@
 <body>
 
 <main id="signin" class="center-page">
-  <img class="logo" src="logo.png" alt="Portal">
+  <div class="portal" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+  <img class="wordmark" src="logo.png" alt="Portal">
   <h1>Remote</h1>
   <form id="form" class="panel" autocomplete="on">
     <input id="password" type="password" placeholder="PASSWORD" aria-label="Password" autocomplete="current-password" required>
@@ -20,16 +21,47 @@
     <input id="name" maxlength="40" placeholder="DEVICE NAME" aria-label="Device name">
     <button class="primary" type="submit">Sign in</button>
   </form>
-  <div id="resume" class="panel" hidden>
-    <button id="connect" class="primary">Connect</button>
-    <button id="signout">Sign out</button>
-  </div>
   <div id="waiting" class="panel" hidden>
     <h2>Waiting for the PC</h2>
     <div id="number" class="number"></div>
     <button id="cancel">Cancel</button>
   </div>
   <div id="message" class="error" role="alert"></div>
+</main>
+
+<main id="home" hidden>
+  <header>
+    <div class="brand"><img class="wordmark" src="logo.png" alt="Portal"><span>Remote</span></div>
+    <button id="leave" class="danger" type="button"></button>
+  </header>
+  <div id="offline" class="error" role="status"></div>
+  <div id="cards">
+    <section id="screen">
+      <div class="pc"><span class="dot on"></span><div class="grow"><h1 id="pcname">PC</h1><div id="pcinfo" class="label-small"></div></div></div>
+      <div id="preview"><img id="still" alt="" hidden></div>
+      <div class="row">
+        <button id="connect" class="primary grow" type="button"></button>
+        <button id="again" type="button"></button>
+        <button id="otherscreen" type="button" hidden></button>
+        <button id="settings" type="button"></button>
+      </div>
+      <div id="setup" class="card" hidden></div>
+    </section>
+    <div class="column">
+      <section class="card"><h2 data-icon="activity">PC</h2><div id="meters" class="stack"></div></section>
+      <section class="card"><h2 data-icon="sound">Media</h2><div id="media" class="media"></div></section>
+      <section class="card"><h2 data-icon="power">Power</h2><div id="power" class="tiles"></div></section>
+    </div>
+    <div class="column">
+      <section class="card"><h2 data-icon="folder">Files</h2>
+        <input id="pick" type="file" multiple hidden>
+        <button id="send" type="button"></button>
+        <div id="progress" hidden><div></div><span class="label-small"></span></div>
+        <div id="files" class="list"></div>
+      </section>
+      <section class="card"><h2 data-icon="clip">Clipboard</h2><div id="homeclip" class="stack"></div></section>
+    </div>
+  </div>
 </main>
 
 <div id="session" hidden>
@@ -50,5 +82,6 @@
 <script src="icons.js"></script>
 <script src="control.js"></script>
 <script src="app.js"></script>
+<script src="home.js"></script>
 </body>
 </html>

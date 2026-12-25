@@ -45,8 +45,11 @@ app.whenReady().then(async () => {
   const backend = { move: rec('move'), moveBy: rec('moveBy'), button: rec('button'), wheel: rec('wheel'), key: rec('key'), text: rec('text') };
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-e2e-'));
   const router = { open: async () => ({ ip: '203.0.113.7', close: async () => {} }) };
-  const host = new Host({ electron, dataDir, backend, router });
-  const api = makeApi({ host, QRCode, updates: { get: () => ({ version: '0.1.1', status: 'Up to date', ready: '' }) }, startup: { get: () => true, set() {} }, copy() {} });
+  const power = [];
+  const filesDir = path.join(dataDir, 'shared');
+  backend.virtualKey = rec('virtualKey');
+  const host = new Host({ electron, dataDir, backend, router, filesDir, power: async (action) => { power.push(action); return true; } });
+  const api = makeApi({ host, QRCode, updates: { get: () => ({ version: '0.1.1', status: 'Up to date', ready: '' }) }, startup: { get: () => true, set() {} }, copy() {}, openFolder() {} });
   const admin = new BrowserWindow({ width: 1040, height: 900, show: true, webPreferences: { preload: path.join(__dirname, '../../src/host/preload.js') } });
   ipcMain.handle('api', async (_e, name, args) => { try { return { value: await api(name, args) }; } catch (err) { return { error: err.message }; } });
   const tray = new electron.Tray(path.join(__dirname, '../../src/web/icon.png'));
@@ -87,6 +90,34 @@ app.whenReady().then(async () => {
     await run(admin, `[...document.querySelectorAll('#modal button')].find((b)=>b.textContent==='Allow').click()`);
 
     await until('connection', () => host.server.live);
+    // Signing in stops at the home page: the PC shows who is there, but nothing is being captured.
+    await until('home page', () => run(viewer, '!document.querySelector("#home").hidden && !!document.querySelector("#meters .meter")'));
+    await until('picture of the screen', () => run(viewer, '!document.querySelector("#still").hidden && document.querySelector("#still").naturalWidth>0'));
+    assert.ok(!host.capture && !host.watching, 'the screen was captured before being asked for');
+    assert.match(admin.getTitle(), /CONNECTED/);
+    const click = (selector) => run(viewer, `document.querySelector(${JSON.stringify(selector)}).click()`);
+
+    // Media keys, a power button that asks twice, and files both ways.
+    log.length = 0;
+    await click('#media button[aria-label="Louder"]');
+    await until('media key', () => log.filter((l) => l[0] === 'virtualKey' && l[1] === 0xaf).length === 2, 5000);
+    await click('#power button');
+    await sleep(300);
+    assert.deepStrictEqual(power, [], 'one press was enough to use a power button');
+    await click('#power button');
+    await until('power', () => power[0] === 'lock', 5000);
+    await run(viewer, `(()=>{const d=new DataTransfer();d.items.add(new File(['hello from the device'],'..\\\\note.txt'));const i=document.querySelector('#pick');i.files=d.files;i.dispatchEvent(new Event('change'))})()`);
+    await until('file arrives', () => fs.existsSync(path.join(filesDir, 'note.txt')), 8000);
+    assert.strictEqual(fs.readFileSync(path.join(filesDir, 'note.txt'), 'utf8'), 'hello from the device');
+    await until('file listed', () => run(viewer, 'document.querySelector("#files .file")?.textContent.includes("note.txt")'), 8000);
+    const fetched = await run(viewer, `fetch(document.querySelector('#files .file').getAttribute('href')).then((r)=>r.text())`);
+    assert.strictEqual(fetched, 'hello from the device');
+    assert.strictEqual(await run(viewer, `fetch('/api/file?name=..%2Fsettings.json').then((r)=>r.status)`), 404);
+    console.log('home page works: preview, media, power, files');
+    await shot(viewer, '05b-device-home');
+    await run(admin, 'draw(true)');
+    await shot(admin, '05c-pc-connected');
+    await click('#connect');
     const size = await until('live picture', () => run(viewer, '(()=>{const v=document.querySelector("video");return v.videoWidth&&v.currentTime>0.5&&[v.videoWidth,v.videoHeight]})()'), 30000);
     console.log('picture received', size.join('x'));
     console.log('sound error:', host.soundError || 'none');
@@ -178,6 +209,8 @@ app.whenReady().then(async () => {
     await shot(viewer, '09-device-remembered');
     await run(viewer, `password.value=${JSON.stringify(PASSWORD)};document.querySelector('#form button').click()`);
     await until('connected again', () => host.server.live);
+    await until('home again', () => run(viewer, '!document.querySelector("#home").hidden'));
+    await click('#connect');
     await until('picture again', () => run(viewer, 'document.querySelector("video").currentTime>0.3'), 30000);
     console.log('remembered device signed in with the password only');
 
@@ -188,8 +221,14 @@ app.whenReady().then(async () => {
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     // Loaded again so that it starts as a phone would.
     await viewer.loadURL('https://127.0.0.1:18443/');
-    await until('connect button', () => run(viewer, '!document.querySelector("#resume").hidden'));
-    await run(viewer, 'document.querySelector("#connect").click()');
+    await until('home on the phone', () => run(viewer, '!document.querySelector("#home").hidden && !!document.querySelector("#meters .meter") && !document.querySelector("#still").hidden'));
+    await sleep(500);
+    if (shots) {
+      const { data } = await cdp('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
+      fs.writeFileSync(path.join(shots, '09b-phone-home.png'), Buffer.from(data, 'base64'));
+    }
+    assert.ok(await run(viewer, 'document.documentElement.scrollWidth <= innerWidth'), 'the home page is wider than the phone');
+    await click('#connect');
     await until('connected on the phone', () => host.server.live);
     await until('picture on the phone', () => run(viewer, 'document.querySelector("video").currentTime>0.5'), 30000);
     const phoneShot = async (name) => {
@@ -226,6 +265,10 @@ app.whenReady().then(async () => {
     await phoneShot('12-phone-sign-in');
     await run(admin, 'draw(true)');
     await shot(admin, '13-pc-home');
+    for (const [i, name] of [[14, 'Devices'], [15, 'Settings']]) {
+      await run(admin, `[...document.querySelectorAll('#nav button')].find((b)=>b.textContent==='${name}').click()`);
+      await shot(admin, `${i}-pc-${name.toLowerCase()}`);
+    }
     console.log('END TO END PASSED');
   } catch (err) {
     failed = true;

@@ -24,27 +24,31 @@ const options = { trackpad: store('trackpad') === '1', game: false };
 const PRESETS = { sharp: { height: 0, mbps: 40 }, balanced: { height: 0, mbps: 25 }, smooth: { height: 1080, mbps: 20 } };
 const quality = { preset: 'sharp', height: 0, fps: 60, mbps: 40, sound: true, speakers: true };
 try { Object.assign(quality, JSON.parse(store('quality') || '{}')); } catch { /* start fresh */ }
-let muted = store('muted') === '1', showStats = store('stats') === '1', panel = '', noSound = false;
+let muted = store('muted') === '1', ownPointer = store('pointer') === '1', showStats = store('stats') === '1', panel = '', noSound = false;
 
 let state = {}, ws = null, pc = null, offer = 0, queued = [], monitors = [], monitor = 0, retries = 0, watchdog = 0, poll = 0;
 const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
 const controls = control({ stage: $('#stage'), video: $('#video'), typing: $('#typing'), send, options });
 
 // --- signing in ---
+let view = 'form';
 function show(which, message = '') {
   clearTimeout(poll);
+  view = which;
   $('#session').hidden = which !== 'session';
-  $('#signin').hidden = which === 'session';
+  $('#home').hidden = which !== 'home';
+  $('#signin').hidden = which !== 'form' && which !== 'waiting';
   $('#form').hidden = which !== 'form';
-  $('#resume').hidden = which !== 'resume';
   $('#waiting').hidden = which !== 'waiting';
   $('#message').textContent = message;
 }
-async function home(message) {
+// Shows the sign-in page, or the home page when this browser is already signed in.
+async function start(message) {
   state = await api('/api/state');
+  if (state.signedIn) return enter();
   $('#code').hidden = $('#name').hidden = state.known;
   $('#code').required = !state.known;
-  show(state.signedIn ? 'resume' : 'form', message || (state.ready === false ? 'NOT SET UP' : ''));
+  return show('form', message || (state.ready === false ? 'NOT SET UP' : ''));
 }
 function deviceName() {
   const ua = navigator.userAgent;
@@ -60,7 +64,7 @@ $('#form').onsubmit = async (e) => {
     const out = await api('/api/login', { password: $('#password').value, code: $('#code').value, name: $('#name').value });
     if (!out.ok) { $('#code').value = ''; $('#message').textContent = out.error || 'NOT ACCEPTED'; return; }
     $('#password').value = $('#code').value = '';
-    if (out.signedIn) { state = await api('/api/state'); connect(); return; }
+    if (out.signedIn) { await start(); return; }
     $('#number').textContent = out.number;
     show('waiting');
     waitFor(out.pending);
@@ -75,48 +79,87 @@ function waitFor(pending) {
     const out = await api('/api/pending', { pending }).catch(() => ({ status: 'waiting' }));
     if ($('#waiting').hidden) return;
     if (out.status === 'waiting') return waitFor(pending);
-    if (out.status !== 'approved') return home(out.status === 'denied' ? 'DENIED' : 'TIMED OUT');
-    state = await api('/api/state');
-    return connect();
+    return start(out.status === 'approved' ? '' : out.status === 'denied' ? 'DENIED' : 'TIMED OUT');
   }, 1500);
 }
-$('#cancel').onclick = () => home();
-$('#connect').onclick = () => connect();
-$('#signout').onclick = async () => { await api('/api/logout', {}); home(); };
+$('#cancel').onclick = () => start();
 
 // --- connected ---
-function connect() {
-  show('session');
+// The connection is open from the home page on, so the PC shows who is there the whole time.
+function enter() {
+  show('home');
+  open();
+}
+function open() {
+  if (ws) return;
+  const socket = new WebSocket(`wss://${location.host}/ws`);
+  ws = socket;
+  let ended = '';
+  socket.onopen = () => (view === 'session' ? watch() : fromHome.ready());
+  socket.onmessage = async (e) => {
+    retries = 0;
+    const m = JSON.parse(e.data);
+    if (m.t === 'offer') { if (view === 'session') await answer(m); }
+    else if (m.t === 'ice' && m.n === offer) {
+      if (pc?.remoteDescription) pc.addIceCandidate(m.candidate).catch(() => {});
+      else queued.push(m.candidate);
+    } else if (m.t === 'monitors') { monitors = m.list; monitor = m.current; controls.reset(); drawBar(); fromHome.monitors(); }
+    else if (m.t === 'error') $('#status').textContent = m.message;
+    else if (m.t === 'bye') ended = m.reason;
+    else if (m.t === 'clip') { const box = $(view === 'session' ? '#clip' : '#homeclip textarea'); if (box) { box.value = m.s; box.select(); navigator.clipboard?.writeText(m.s).catch(() => {}); note('RECEIVED'); } }
+    else if (m.t === 'clip-done') note('SENT');
+    else if (m.t === 'nosound') { noSound = true; drawBar(); }
+    else fromHome.message(m);
+  };
+  socket.onclose = async () => {
+    if (ws !== socket) return;
+    ws = null;
+    closeScreen();
+    fromHome.lost();
+    if (ended) return start(ended === 'replaced' ? 'ANOTHER DEVICE CONNECTED' : 'DISCONNECTED').then(() => ended === 'replaced' && stayOut());
+    state = await api('/api/state').catch(() => ({}));
+    if (state.signedIn && retries++ < 5) {
+      if (view === 'session') $('#status').textContent = 'RECONNECTING';
+      setTimeout(() => (view === 'home' || view === 'session') && open(), 1000);
+      return undefined;
+    }
+    return start('CONNECTION LOST').catch(() => show('form', 'CANNOT REACH THE PC'));
+  };
+}
+// Another device took over: taking it straight back would leave the two fighting over the PC.
+function stayOut() {
+  const socket = ws;
+  ws = null;
+  socket?.close();
+  show('form', 'ANOTHER DEVICE CONNECTED');
+}
+
+// --- watching the screen ---
+function watch() {
   noSound = false;
   $('#status').textContent = 'CONNECTING';
   clearTimeout(tuck);
   $('#bar').hidden = false;
   drawBar();
-  const socket = new WebSocket(`wss://${location.host}/ws`);
-  ws = socket;
-  let ended = '';
-  socket.onopen = () => send({ t: 'ready', quality });
-  socket.onmessage = async (e) => {
-    const m = JSON.parse(e.data);
-    if (m.t === 'offer') await answer(m);
-    else if (m.t === 'ice' && m.n === offer) {
-      if (pc?.remoteDescription) pc.addIceCandidate(m.candidate).catch(() => {});
-      else queued.push(m.candidate);
-    } else if (m.t === 'monitors') { monitors = m.list; monitor = m.current; controls.reset(); drawBar(); }
-    else if (m.t === 'error') $('#status').textContent = m.message;
-    else if (m.t === 'bye') ended = m.reason;
-    else if (m.t === 'clip') { const box = $('#clip'); if (box) { box.value = m.s; box.select(); navigator.clipboard?.writeText(m.s).catch(() => {}); note('RECEIVED'); } }
-    else if (m.t === 'clip-done') note('SENT');
-    else if (m.t === 'nosound') { noSound = true; drawBar(); }
-  };
-  socket.onclose = async () => {
-    if (ws !== socket) return;
-    stop();
-    if (ended) return home(ended === 'replaced' ? 'ANOTHER DEVICE CONNECTED' : 'DISCONNECTED');
-    state = await api('/api/state').catch(() => ({}));
-    if (state.signedIn && retries++ < 5) { show('session'); $('#status').textContent = 'RECONNECTING'; setTimeout(connect, 1000); return undefined; }
-    return home('CONNECTION LOST').catch(() => show('resume', 'CANNOT REACH THE PC'));
-  };
+  send({ t: 'ready', quality });
+}
+function goToScreen() {
+  show('session');
+  if (ws?.readyState === 1) watch(); else open();
+}
+function back() {
+  send({ t: 'stop' });
+  closeScreen();
+  show('home');
+  fromHome.ready();
+}
+async function signOut() {
+  const socket = ws;
+  ws = null;
+  closeScreen();
+  socket?.close();
+  await api('/api/logout', {}).catch(() => {});
+  await start().catch(() => show('form', 'CANNOT REACH THE PC'));
 }
 async function answer(m) {
   pc?.close();
@@ -161,9 +204,9 @@ $('#video').onplaying = () => {
   if (innerWidth > innerHeight) tuck = setTimeout(() => { $('#bar').hidden = true; }, 5000);
 };
 $('#top').addEventListener('pointerdown', () => clearTimeout(tuck));
-function stop() {
+function closeScreen() {
   clearTimeout(watchdog);
-  ws = null;
+  clearTimeout(tuck);
   pc?.close();
   pc = null;
   $('#video').srcObject = null;
@@ -176,22 +219,15 @@ function stop() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   controls.reset();
 }
-function leave() {
-  const socket = ws;
-  stop();
-  socket?.close();
-  home();
-}
-
 // --- the bar ---
 function item(name, label, onclick, props = {}) {
   return el('button', { type: 'button', ...props, onclick, onmousedown: (e) => e.preventDefault() }, icon(name), el('span', { textContent: label }));
 }
 function drawBar() {
-  const away = state.away && state.away !== location.origin;
   const silent = muted || $('#video').muted;
   const opens = (name, id, label) => item(name, label, () => { panel = panel === id ? '' : id; clearTimeout(tuck); drawPanel(); drawBar(); }, { className: panel === id ? 'on' : '' });
   $('#bar').replaceChildren(...[
+    item('home', 'Home', back),
     opens('picture', 'picture', 'Picture'),
     item(silent || noSound ? 'muted' : 'sound', noSound ? 'No sound' : silent ? 'Muted' : 'Sound', () => {
       muted = !silent;
@@ -212,21 +248,31 @@ function drawBar() {
     opens('clip', 'clipboard', 'Clipboard'),
     monitors.length > 1 && item('screen', `Screen ${monitor + 1}`, () => send({ t: 'monitor', i: (monitor + 1) % monitors.length })),
     document.fullscreenEnabled && item('full', 'Full screen', fullscreen),
-    away && item('link', 'Remember for away', async () => {
-      const out = await api('/api/link', {});
-      if (out.link) location.assign(`${state.away}/#link=${out.link}`);
-    }),
-    item('power', 'Disconnect', async () => { await api('/api/logout', {}); leave(); }, { className: 'danger' }),
+    item('camera', 'Screenshot', screenshot),
+    item('power', 'Disconnect', signOut, { className: 'danger' }),
   ].filter(Boolean));
 }
 
 // --- the panels under the bar ---
-const note = (text) => { const n = $('#note'); if (n) n.textContent = text; };
+const note = (text) => { for (const n of document.querySelectorAll('.note')) n.textContent = text; };
+// Saves the picture on this device as it is right now.
+function screenshot() {
+  const video = $('#video');
+  if (!video.videoWidth) return;
+  const canvas = el('canvas', { width: video.videoWidth, height: video.videoHeight });
+  canvas.getContext('2d').drawImage(video, 0, 0);
+  canvas.toBlob((blob) => {
+    const link = el('a', { href: URL.createObjectURL(blob), download: `PC ${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png` });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  });
+}
 function change(next) {
   Object.assign(quality, next);
   store('quality', JSON.stringify(quality));
   send({ t: 'quality', quality });
   drawPanel();
+  fromHome.settings();
 }
 const choices = (label, list, current, pick) => el('div', { className: 'choice' }, el('span', { className: 'label-small', textContent: label }),
   el('div', { className: 'row' }, ...list.map(([value, text]) => el('button', { type: 'button', textContent: text, className: value === current ? 'on' : '', onclick: () => pick(value) }))));
@@ -235,6 +281,9 @@ function flip(label, checked, onchange) {
   input.onchange = () => onchange(input.checked);
   return el('div', { className: 'switch' }, el('span', { className: 'label-small', textContent: label }), el('span', { className: 'toggle-switch' }, input, el('span', { className: 'toggle-slider' })));
 }
+// The PC's pointer is part of the picture and trails a little, so this device's own is hidden over it.
+function pointer() { $('#stage').classList.toggle('solo', !ownPointer); }
+pointer();
 function picture() {
   const speed = el('input', { type: 'range', min: 3, max: 80, value: quality.mbps, ariaLabel: 'Speed limit' });
   const shown = el('span', { className: 'label-small', textContent: `Speed limit \u00b7 ${quality.mbps} Mbps` });
@@ -247,8 +296,9 @@ function picture() {
     el('div', { className: 'choice' }, shown, speed),
     flip('Sound', quality.sound, (sound) => change({ sound })),
     flip('PC speakers', quality.speakers, (speakers) => change({ speakers })),
+    !touch && flip('Second pointer', ownPointer, (on) => { ownPointer = on; store('pointer', on ? '1' : '0'); pointer(); }),
     flip('Stats', showStats, (on) => { showStats = on; store('stats', on ? '1' : '0'); $('#stats').hidden = !on; }),
-  ];
+  ].filter(Boolean);
 }
 const SHORTCUTS = [['Desktop', 'MetaLeft', 'KeyD'], ['Switch window', 'AltLeft', 'Tab'], ['Close window', 'AltLeft', 'F4'], ['Task Manager', 'ControlLeft', 'ShiftLeft', 'Escape'],
   ['File Explorer', 'MetaLeft', 'KeyE'], ['All windows', 'MetaLeft', 'Tab'], ['Copy', 'ControlLeft', 'KeyC'], ['Paste', 'ControlLeft', 'KeyV'], ['Undo', 'ControlLeft', 'KeyZ'], ['Save', 'ControlLeft', 'KeyS']];
@@ -256,13 +306,16 @@ function chord(codes) {
   for (const code of codes) send({ t: 'kd', code });
   for (const code of [...codes].reverse()) send({ t: 'ku', code });
 }
-const shortcuts = () => [el('div', { className: 'tiles' }, ...SHORTCUTS.map(([label, ...codes]) => el('button', { type: 'button', textContent: label, onmousedown: (e) => e.preventDefault(), onclick: () => chord(codes) })))];
-function clipboard() {
-  const box = el('textarea', { id: 'clip', rows: 4, placeholder: 'TEXT', ariaLabel: 'Clipboard text', maxLength: 100000 });
+const MEDIA = [['previous', 'Previous'], ['play', 'Play or pause'], ['next', 'Next'], ['quieter', 'Quieter'], ['muted', 'Mute', 'mute'], ['louder', 'Louder']];
+const mediaButtons = () => MEDIA.map(([name, label, key = name]) => el('button', { type: 'button', ariaLabel: label, title: label, onmousedown: (e) => e.preventDefault(), onclick: () => send({ t: 'media', key }) }, icon(name)));
+const shortcuts = () => [el('div', { className: 'media' }, ...mediaButtons()),
+  el('div', { className: 'tiles' }, ...SHORTCUTS.map(([label, ...codes]) => el('button', { type: 'button', textContent: label, onmousedown: (e) => e.preventDefault(), onclick: () => chord(codes) })))];
+function clipboard(id = 'clip') {
+  const box = el('textarea', { id, rows: 4, placeholder: 'TEXT', ariaLabel: 'Clipboard text', maxLength: 100000 });
   return [box, el('div', { className: 'row' },
     el('button', { type: 'button', textContent: 'Send to PC', onclick: () => send({ t: 'clip-set', s: box.value }) }),
     el('button', { type: 'button', textContent: 'Get from PC', onclick: () => send({ t: 'clip-get' }) }),
-    el('span', { id: 'note', className: 'label-small' }))];
+    el('span', { className: 'note label-small' }))];
 }
 function drawPanel() {
   const make = { picture, shortcuts, clipboard }[panel];
@@ -319,12 +372,3 @@ controls.onLatch(() => KEYS.forEach(([, code], i) => keyButtons[i].classList.tog
 const fit = () => { const v = window.visualViewport; if (v) Object.assign($('#session').style, { height: `${v.height}px`, top: `${v.offsetTop}px` }); };
 window.visualViewport?.addEventListener('resize', fit);
 window.visualViewport?.addEventListener('scroll', fit);
-
-(async () => {
-  const link = /^#link=([0-9a-f]+)$/.exec(location.hash)?.[1];
-  if (link) {
-    history.replaceState(null, '', '/');
-    await api('/api/link/use', { link });
-  }
-  await home();
-})().catch(() => show('form', 'CANNOT REACH THE PC'));

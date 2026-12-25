@@ -1,12 +1,26 @@
 // What the window on the PC may ask for. While another device is connected it can only be looked at and
 // disconnected, so whoever is connected cannot let more devices in or change how the PC is protected.
-const ALWAYS = new Set(['state', 'disconnect', 'copy']);
+const ALWAYS = new Set(['state', 'disconnect', 'copy', 'folder']);
+const codes = new Map(); // the same address is only drawn once
 
-module.exports = ({ host, updates, QRCode, copy, startup, install }) => {
+module.exports = ({ host, updates, QRCode, copy, openFolder, startup, install }) => {
   const actions = {
-    state: () => ({ ...host.state(), startup: startup.get(), update: updates.get() }),
+    state: async () => {
+      const state = host.state();
+      // A picture of each address, for a phone's camera.
+      const qr = {};
+      for (const name of ['home', 'away']) {
+        const url = state[name];
+        if (!url) continue;
+        if (!codes.has(url)) codes.set(url, await QRCode.toString(url, { type: 'svg', margin: 1 }));
+        qr[name] = codes.get(url);
+      }
+      return { ...state, qr, startup: startup.get(), update: updates.get() };
+    },
+    retry: () => host.apply(),
     disconnect: () => host.server.disconnect(),
     copy: (text) => copy(String(text).slice(0, 300)),
+    folder: () => openFolder(),
     password: async (password) => {
       const first = !host.auth.isSetUp();
       await host.auth.setPassword(password);

@@ -16,8 +16,14 @@ button.danger:hover:not(:disabled){background:var(--red);color:#000;box-shadow:0
 .ic{width:16px;height:16px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 label,.label-small{font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--soft)}
 h1{font-size:22px;letter-spacing:7px;text-transform:uppercase;text-align:center;text-shadow:0 0 10px var(--white),0 0 2px var(--white)}
-h2{font-size:11px;letter-spacing:3px;text-transform:uppercase;text-shadow:0 0 4px var(--white);border-bottom:1px solid rgba(255,255,255,.4);padding-bottom:8px}
-.logo{width:72px;height:72px;object-fit:contain;filter:drop-shadow(0 0 4px rgba(255,255,255,.6))}
+h2{display:flex;align-items:center;gap:10px;font-size:11px;letter-spacing:3px;text-transform:uppercase;text-shadow:0 0 4px var(--white);position:relative;border-bottom:1px solid var(--line);padding-bottom:11px}
+h2::after{content:"";position:absolute;left:0;bottom:-1px;width:38px;height:2px;background:var(--white);box-shadow:0 0 8px var(--white)}
+.card{border:1px solid rgba(255,255,255,.2);background:linear-gradient(180deg,#0e0e0e,#000 70%);padding:18px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.wordmark{display:block;width:100%;height:auto;filter:drop-shadow(0 0 7px rgba(255,255,255,.55))}
+/* Frames within frames, receding: the Portal doorway. */
+.portal{position:relative;pointer-events:none}
+.portal i{position:absolute;inset:calc(var(--step,26px) * var(--n));border:1px solid var(--edge,var(--white));opacity:calc(.07 + var(--n) * .075);box-shadow:0 0 14px var(--edge,var(--white)),inset 0 0 14px var(--edge,var(--white))}
+.portal i:nth-child(1){--n:0}.portal i:nth-child(2){--n:1}.portal i:nth-child(3){--n:2}.portal i:nth-child(4){--n:3}.portal i:nth-child(5){--n:4}
 .panel{width:100%;max-width:360px;border:1px solid var(--white);box-shadow:0 0 12px rgba(255,255,255,.35),inset 0 0 6px var(--tint);padding:22px;display:flex;flex-direction:column;gap:12px}
 .center-page{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:20px 16px}
 .error{color:var(--red);font-size:11px;letter-spacing:2px;text-transform:uppercase;text-align:center;min-height:14px}

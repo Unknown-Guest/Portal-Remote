@@ -11,6 +11,8 @@ const { Input } = require('./input');
 const upnp = require('./upnp');
 const { certificate } = require('./certificate');
 const trusted = require('./trusted');
+const system = require('./system');
+const { Files } = require('./files');
 const { clean, restarts } = require('./quality');
 
 const SRC = path.join(__dirname, '..');
@@ -38,11 +40,16 @@ function publicCandidate(candidate, lanIp, publicIp) {
 }
 
 class Host extends EventEmitter {
-  constructor({ electron, dataDir, backend, router = upnp, authority = trusted }) {
+  constructor({ electron, dataDir, backend, filesDir, router = upnp, authority = trusted, power = system.power, lookup = upnp.publicAddress }) {
     super();
     this.electron = electron;
     this.dataDir = dataDir;
     this.router = router;
+    this.power = power;
+    this.lookup = lookup;
+    this.files = new Files(filesDir || path.join(electron.app.getPath('downloads'), 'Portal Remote'));
+    this.watching = false; // whether the other device is looking at the screen, or only at its home page
+    this.previewing = false;
     this.authority = authority;
     this.file = path.join(dataDir, 'settings.json');
     this.cfg = { enabled: true, outside: false, trusted: false, port: 8443 };
@@ -56,7 +63,7 @@ class Host extends EventEmitter {
         open: (s) => (s.startsWith('enc:') ? safeStorage.decryptString(Buffer.from(s.slice(4), 'base64')) : s),
       },
     });
-    this.server = new Server(this.auth, { outside: () => this.cfg.outside, publicOrigin: () => this.publicUrl() });
+    this.server = new Server(this.auth, { outside: () => this.cfg.outside, publicOrigin: () => this.publicUrl(), files: this.files });
     this.input = new Input(backend, () => this.screenBounds());
     this.lanIp = '127.0.0.1';
     this.mapping = null;
@@ -76,6 +83,8 @@ class Host extends EventEmitter {
     this.auth.on('log', () => this.emit('change'));
     this.server.on('connected', (live) => {
       this.input.release();
+      this.watching = false;
+      this.stopCapture();
       this.quality = clean();
       this.monitor = this.primaryIndex();
       this.stayAwake();
@@ -85,12 +94,17 @@ class Host extends EventEmitter {
     this.server.on('disconnected', () => {
       this.input.release();
       if (this.server.live) return;
+      this.watching = false;
       this.stopCapture();
       this.stayAwake();
       this.emit('disconnected');
       this.emit('change');
     });
     this.server.on('message', (m) => this.fromViewer(m));
+    this.server.on('received', (name) => {
+      this.emit('received', name);
+      this.sendFiles();
+    });
     this.electron.ipcMain.on('capture', (e, m) => {
       if (e.sender === this.capture?.webContents && m.n === this.generation) this.fromCapture(m);
     });
@@ -115,9 +129,21 @@ class Host extends EventEmitter {
   fromViewer(m) {
     if (m.t === 'ready') {
       this.quality = clean(m.quality);
+      this.watching = true;
+      this.stayAwake();
       this.sendMonitors();
       return this.startCapture();
     }
+    if (m.t === 'stop') {
+      this.watching = false;
+      this.input.release();
+      this.stopCapture();
+      return this.stayAwake();
+    }
+    if (m.t === 'info') return this.server.send({ t: 'info', ...system.info(this.files.dir) });
+    if (m.t === 'preview') return this.preview();
+    if (m.t === 'files') return this.sendFiles();
+    if (m.t === 'power') return this.doPower(m.action);
     if (m.t === 'clip-set') {
       if (typeof m.s !== 'string') return undefined;
       return this.clipboard(m.s.slice(0, 100000));
@@ -128,12 +154,13 @@ class Host extends EventEmitter {
       this.input.release();
       this.monitor = m.i;
       this.sendMonitors();
-      return this.startCapture();
+      return this.watching ? this.startCapture() : this.preview();
     }
     if (m.t === 'quality') {
       const before = this.quality;
       this.quality = clean(m.quality);
       // Some changes need the capture started again; the rest apply to the running one.
+      if (!this.watching) return undefined;
       return restarts(before, this.quality) ? this.startCapture() : this.toCapture({ t: 'quality', quality: this.quality });
     }
     if (m.t === 'answer' || m.t === 'ice') {
@@ -141,6 +168,26 @@ class Host extends EventEmitter {
       return this.toCapture(m.t === 'answer' ? { t: 'answer', sdp: String(m.sdp) } : { t: 'ice', candidate: m.candidate });
     }
     return this.input.handle(m);
+  }
+
+  sendFiles() { this.server.send({ t: 'files', list: this.files.list() }); }
+  // One still picture of the screen, for the home page.
+  async preview() {
+    if (this.previewing) return;
+    this.previewing = true;
+    const { live } = this.server;
+    try {
+      const sources = await this.electron.desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 960, height: 600 } });
+      const display = this.displays()[this.monitor];
+      const source = sources.find((s) => s.display_id === String(display?.id)) || sources[this.monitor] || sources[0];
+      this.sendMonitors();
+      if (source && this.server.live === live) this.server.send({ t: 'preview', data: source.thumbnail.toJPEG(70).toString('base64') });
+    } catch { /* the screen cannot be pictured right now */ }
+    this.previewing = false;
+  }
+  async doPower(action) {
+    this.input.release();
+    if (!(await this.power(action))) this.server.send({ t: 'power-failed' });
   }
 
   // Puts text on the PC's clipboard, or sends back what is on it.
@@ -211,7 +258,7 @@ class Host extends EventEmitter {
   // The screen must not sleep while someone is watching it, or the PC while it is meant to be reachable.
   stayAwake() {
     const { powerSaveBlocker } = this.electron;
-    const want = this.server.live ? 'prevent-display-sleep' : (this.server.server && this.cfg.outside ? 'prevent-app-suspension' : null);
+    const want = this.watching ? 'prevent-display-sleep' : (this.server.live || (this.server.server && this.cfg.outside) ? 'prevent-app-suspension' : null);
     if (this.blocker?.type === want) return;
     if (this.blocker) powerSaveBlocker.stop(this.blocker.id);
     this.blocker = want ? { type: want, id: powerSaveBlocker.start(want) } : null;
@@ -248,8 +295,10 @@ class Host extends EventEmitter {
       this.mapping = await this.router.open(ports, this.lanIp);
       this.routerError = '';
     } catch (err) {
-      this.mapping = null;
       this.routerError = err.message;
+      // The address is still worked out, so the ports can be forwarded in the router by hand.
+      const ip = await this.lookup();
+      this.mapping = ip ? { ip, manual: true, close: async () => {} } : null;
     }
   }
   // Routers forget open ports when they restart, and the PC's address can change.
@@ -277,7 +326,9 @@ class Host extends EventEmitter {
     this.issuing = true;
     this.emit('change');
     try {
-      const made = await this.authority.issue({ dataDir: this.dataDir, ip, lanIp: this.lanIp, router: this.router });
+      // With ports forwarded by hand, port 80 already leads here.
+      const byHand = mapping.manual ? { router: { open: async () => ({ close: async () => {} }) }, listenPort: 80 } : { router: this.router };
+      const made = await this.authority.issue({ dataDir: this.dataDir, ip, lanIp: this.lanIp, ...byHand });
       if (this.mapping?.ip === ip && this.server.server && this.cfg.trusted) use(made);
       this.trustedError = '';
     } catch (err) {
@@ -309,7 +360,8 @@ class Host extends EventEmitter {
     const on = !!this.server.server;
     return {
       setUp: this.auth.isSetUp(), hasPassword: !!this.auth.data.hash, ...this.cfg, on, error: this.error, routerError: this.routerError, fingerprint: this.fingerprint,
-      home: on ? `https://${this.lanIp}:${this.cfg.port}` : '', away: this.publicUrl(),
+      home: on ? `https://${this.lanIp}:${this.cfg.port}` : '', away: this.publicUrl(), lanIp: this.lanIp,
+      forward: this.mapping?.manual ? [`TCP ${this.cfg.port}`, `UDP ${this.cfg.port + 1}\u2013${this.cfg.port + MEDIA_PORTS}`, ...(this.cfg.trusted ? ['TCP 80'] : [])] : [],
       connected: live ? { name: live.device.name, ip: live.ip, since: live.since } : null,
       trust: this.issuing ? 'GETTING' : this.publicTls ? 'ON' : '', trustedUntil: this.publicTls?.until || 0, trustedError: this.trustedError,
       devices: this.auth.devices(), pending: this.auth.waiting(), signins: this.auth.data.signins,

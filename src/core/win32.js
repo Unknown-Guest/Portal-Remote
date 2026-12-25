@@ -31,6 +31,7 @@ function win32() {
       if (x) mouse(MOUSE.hwheel, { data: x });
     },
     key: (scan, down) => keyboard(scan & 0xff, KEY.scancode | (scan > 0xff ? KEY.extended : 0) | (down ? 0 : KEY.up)),
+    virtualKey: (vk, down) => SendInput(1, [{ type: 1, u: { ki: { wVk: vk, wScan: 0, dwFlags: KEY.extended | (down ? 0 : KEY.up), time: 0, dwExtraInfo: 0 } } }], size),
     text(ch) {
       for (let i = 0; i < ch.length; i++) {
         keyboard(ch.charCodeAt(i), KEY.unicode);

@@ -19,7 +19,7 @@ After that, the device only needs the password.
 
 ## Away from home
 
-Turn on **Outside your network**. The app asks your router to open TCP port 8443 and UDP ports 8444 to 8451 and shows the **Away** address. If the router refuses, turn on UPnP in the router, or forward those ports yourself. Type the whole address, including `https://` and `:8443`.
+Turn on **Outside your network**. The app asks your router to open TCP port 8443 and UDP ports 8444 to 8451 and shows the **Away** address. If the router refuses, turn on UPnP in the router and press **Try again**, or forward the listed ports to your PC yourself (also TCP 80 for the trusted certificate). In that case the app looks up your public address with api.ipify.org or checkip.amazonaws.com. Type the whole address, including `https://` and `:8443`.
 
 ### No browser warning
 
@@ -30,6 +30,12 @@ Turn on **Trusted certificate** and the away address gets a certificate from [Le
 - It only covers the away address. The home address still shows the warning.
 
 A browser remembers a device separately for each address. To use an approved device away from home without approving it again, connect at home and press **Remember for away**.
+
+## Home page
+
+Signing in opens a home page, not the screen. The PC shows you as connected while it is open. From there: a still picture of the screen, **Control screen**, processor, memory and disk, media and volume keys, Lock, Sleep, Restart and Shut down (press twice), files and clipboard.
+
+Files go to and from `Downloads\Portal Remote` on the PC, up to 4 GB each. Nothing else on the PC is reachable that way. After Sleep, Restart or Shut down the PC can't be reached until it is awake and signed in to Windows again, and a locked PC can't be unlocked from here.
 
 ## Picture and sound
 

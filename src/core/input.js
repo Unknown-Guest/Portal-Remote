@@ -3,6 +3,8 @@
 const { KEYS } = require('./keys');
 
 const BUTTONS = ['left', 'middle', 'right', 'back', 'forward'];
+// The keys on a keyboard that play, pause and change the volume, as Windows numbers them.
+const MEDIA = { play: 0xb3, next: 0xb0, previous: 0xb1, mute: 0xad, quieter: 0xae, louder: 0xaf };
 const num = (n, min, max) => (Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : null);
 
 class Input {
@@ -50,6 +52,11 @@ class Input {
     this.backend.key(KEYS[code], true);
     this.backend.key(KEYS[code], false);
   }
+  media(name) {
+    if (!Object.hasOwn(MEDIA, name)) return;
+    this.backend.virtualKey(MEDIA[name], true);
+    this.backend.virtualKey(MEDIA[name], false);
+  }
   release() {
     for (const name of this.buttons) this.backend.button(name, false);
     for (const code of this.keys) this.backend.key(KEYS[code], false);
@@ -76,9 +83,10 @@ class Input {
       case 'kd': return this.key(m.code, true);
       case 'ku': return this.key(m.code, false);
       case 'text': return this.text(m.s);
+      case 'media': return this.media(m.key);
       case 'release': return this.release();
       default: return undefined;
     }
   }
 }
-module.exports = { Input };
+module.exports = { Input, MEDIA };
