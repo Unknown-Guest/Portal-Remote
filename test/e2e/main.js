@@ -113,7 +113,8 @@ app.whenReady().then(async () => {
     await until('smooth mode', () => host.mode === 'smooth');
     input({ type: 'keyDown', keyCode: 'Shift' });
     await until('shift down', () => log.some((l) => l[1] === 0x2a && l[2]), 5000);
-    await run(host.overlay, 'document.querySelector("#stop").click()');
+    // The click closes the bar, so it may be gone before it can answer.
+    run(host.overlay, 'document.querySelector("#stop").click()').catch(() => {});
     await until('disconnect', () => !host.server.live);
     assert.ok(log.some((l) => l[1] === 0x2a && l[2] === false), 'held key was not released');
     await until('device told', () => run(viewer, 'document.querySelector("#message").textContent==="DISCONNECTED"'));
