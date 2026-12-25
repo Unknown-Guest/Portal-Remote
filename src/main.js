@@ -1,0 +1,108 @@
+const path = require('path');
+const electron = require('electron');
+const QRCode = require('qrcode');
+const { Host } = require('./core/host');
+const { updater } = require('./core/updater');
+const makeApi = require('./api');
+
+const { app, BrowserWindow, ipcMain, shell, Menu, Tray, Notification, clipboard, dialog } = electron;
+// Real network addresses are needed to connect to this PC; only this app is affected.
+app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion');
+
+let win, host, tray, quitting = false;
+const hidden = process.argv.includes('--hidden');
+const loginItem = { args: ['--hidden'] };
+const show = () => { if (!win || win.isDestroyed()) return; win.show(); win.restore(); win.focus(); };
+
+// Used by the build to prove an installed copy can load mouse and keyboard control, then closes.
+if (process.argv.includes('--self-check')) {
+  app.whenReady().then(() => {
+    try { require('./core/win32').win32(); app.exit(0); } catch { app.exit(2); }
+  });
+} else if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', show);
+  app.whenReady().then(start);
+  // Hidden windows come and go; only Quit ends the app.
+  app.on('window-all-closed', () => {});
+}
+
+function start() {
+  app.setAppUserModelId('app.portal.remote');
+  const dataDir = process.env.PORTAL_REMOTE_DATA || app.getPath('userData');
+  let backend;
+  try { backend = require('./core/win32').win32(); } catch (err) {
+    dialog.showErrorBox('Portal Remote', `Mouse and keyboard control could not start: ${err.message}`);
+    backend = { move() {}, moveBy() {}, button() {}, wheel() {}, key() {}, text() {} };
+  }
+  host = new Host({ electron, dataDir, backend });
+
+  Menu.setApplicationMenu(null);
+  const icon = path.join(__dirname, 'web', 'icon.png');
+  win = new BrowserWindow({
+    width: 1040, height: 760, minWidth: 560, minHeight: 480, show: false, backgroundColor: '#000000', icon,
+    ...(process.platform === 'win32' ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#000000', symbolColor: '#ffffff', height: 30 } } : {}),
+    webPreferences: { preload: path.join(__dirname, 'host', 'preload.js'), contextIsolation: true, sandbox: true },
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  // Closing the window keeps the app in the tray, so the PC can still be reached.
+  win.on('close', (e) => { if (!quitting && host.cfg.enabled && host.auth.isSetUp()) { e.preventDefault(); win.hide(); } else if (!quitting) app.quit(); });
+  win.once('ready-to-show', () => { if (!hidden || !host.auth.isSetUp()) win.show(); });
+
+  tray = new Tray(icon);
+  const trayMenu = () => {
+    const { live } = host.server;
+    tray.setToolTip(live ? `Portal Remote \u2013 CONNECTED: ${live.device.name}` : 'Portal Remote');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Open', click: show },
+      ...(live ? [{ label: `Disconnect ${live.device.name}`, click: () => host.server.disconnect() }] : []),
+      { type: 'separator' },
+      { label: 'Quit', click: () => app.quit() },
+    ]));
+  };
+  tray.on('click', show);
+
+  const updates = updater({
+    app,
+    autoUpdater: app.isPackaged ? require('electron-updater').autoUpdater : null,
+    onReady: () => host.emit('change'),
+  });
+  const api = makeApi({
+    host, updates, QRCode,
+    copy: (text) => clipboard.writeText(text),
+    startup: { get: () => app.getLoginItemSettings(loginItem).openAtLogin, set: (openAtLogin) => app.setLoginItemSettings({ ...loginItem, openAtLogin }) },
+    install: () => { quitting = true; require('electron-updater').autoUpdater.quitAndInstall(true, true); },
+  });
+  ipcMain.handle('api', async (e, name, args) => {
+    if (e.sender !== win.webContents) return { error: 'Not allowed' };
+    try { return { value: await api(name, args) }; } catch (err) { return { error: err.message }; }
+  });
+
+  host.on('change', () => { trayMenu(); if (!win.isDestroyed()) win.webContents.send('change'); });
+  host.on('connected', (live) => {
+    new Notification({ title: 'Portal Remote', body: `${live.device.name} connected from ${live.ip}`, icon }).show();
+  });
+  // A new device needs a yes from someone at this PC.
+  host.on('pending', (request) => {
+    if (!request) return;
+    show();
+    win.flashFrame(true);
+    win.webContents.send('change');
+    new Notification({ title: 'Portal Remote', body: `${request.name} wants to connect`, icon }).show();
+  });
+
+  // Take the ports back off the router on the way out, without ever holding up quitting for long.
+  let closed = false;
+  app.on('before-quit', () => { quitting = true; });
+  app.on('will-quit', (e) => {
+    if (closed) return;
+    e.preventDefault();
+    closed = true;
+    Promise.race([host.close(), new Promise((r) => setTimeout(r, 4000))]).finally(() => app.quit());
+  });
+
+  trayMenu();
+  win.loadFile(path.join(__dirname, 'host', 'index.html'));
+  host.apply();
+}

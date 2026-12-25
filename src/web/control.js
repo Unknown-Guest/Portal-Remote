@@ -1,0 +1,193 @@
+// Mouse, keyboard and touch on this device, turned into messages for the PC.
+function control({ stage, video, typing, send, options }) {
+  const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
+  const view = { zoom: 1, x: 0, y: 0 };
+  const latched = new Set();
+  let onLatch = () => {};
+
+  // Where a point on this screen falls on the PC's screen, from 0 to 1. The picture has black bars around it.
+  function at(clientX, clientY) {
+    const r = video.getBoundingClientRect();
+    const vw = video.videoWidth || 16, vh = video.videoHeight || 9;
+    const scale = Math.min(r.width / vw, r.height / vh);
+    const w = vw * scale, h = vh * scale;
+    return { x: clamp((clientX - r.left - (r.width - w) / 2) / w, 0, 1), y: clamp((clientY - r.top - (r.height - h) / 2) / h, 0, 1) };
+  }
+  const click = (b, point) => { send({ t: 'md', b, ...point }); send({ t: 'mu', b }); };
+
+  // --- mouse ---
+  let move = null, frame = 0;
+  const locked = () => document.pointerLockElement === stage;
+  stage.addEventListener('mousemove', (e) => {
+    if (locked()) return send({ t: 'mr', dx: e.movementX, dy: e.movementY });
+    move = at(e.clientX, e.clientY);
+    // At most one position for each frame drawn.
+    frame ||= requestAnimationFrame(() => { frame = 0; if (move) send({ t: 'mm', ...move }); });
+    return undefined;
+  });
+  stage.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    typing.blur();
+    if (options.game && !locked()) {
+      try { stage.requestPointerLock({ unadjustedMovement: true })?.catch(() => stage.requestPointerLock()); } catch { stage.requestPointerLock(); }
+      return;
+    }
+    move = null;
+    send({ t: 'md', b: e.button, ...(locked() ? {} : at(e.clientX, e.clientY)) });
+  });
+  // Let go anywhere, even outside the picture. The PC ignores a release for a button it is not holding.
+  window.addEventListener('mouseup', (e) => {
+    if (e.button > 2) e.preventDefault();
+    send({ t: 'mu', b: e.button });
+  });
+  stage.addEventListener('contextmenu', (e) => e.preventDefault());
+  stage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1.2;
+    send({ t: 'wh', dx: e.deltaX * unit, dy: e.deltaY * unit });
+  }, { passive: false });
+
+  // --- touch ---
+  let g = null, lastTap = null;
+  const spread = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  const middle = (t) => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 });
+  function paint() {
+    const r = stage.getBoundingClientRect();
+    view.x = clamp(view.x, r.width * (1 - view.zoom), 0);
+    view.y = clamp(view.y, r.height * (1 - view.zoom), 0);
+    video.style.transform = view.zoom > 1 ? `translate(${view.x}px,${view.y}px) scale(${view.zoom})` : '';
+  }
+  const drop = () => { if (g?.dragging) send({ t: 'mu', b: 0 }); if (g) g.dragging = false; };
+
+  stage.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    const t = e.touches;
+    if (!g) {
+      const now = performance.now();
+      g = { x: t[0].clientX, y: t[0].clientY, lx: t[0].clientX, ly: t[0].clientY, start: now, fingers: 1, moved: false, dragging: false, done: false };
+      // In trackpad mode, a tap followed straight away by a touch and a slide drags.
+      g.canDrag = options.trackpad && lastTap && now - lastTap.time < 300;
+      g.hold = setTimeout(() => {
+        if (!g || g.moved || g.fingers > 1) return;
+        g.done = true;
+        click(2, options.trackpad ? {} : at(g.x, g.y));
+        navigator.vibrate?.(30);
+      }, 550);
+      return;
+    }
+    clearTimeout(g.hold);
+    drop();
+    g.fingers = Math.max(g.fingers, t.length);
+    if (t.length === 2) Object.assign(g, { span: spread(t), from: spread(t), mid: middle(t), midFrom: middle(t), kind: null });
+  }, { passive: false });
+
+  stage.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    if (!g || g.done) return;
+    const t = e.touches;
+    if (g.fingers > 1) {
+      if (t.length < 2) return;
+      const span = spread(t), mid = middle(t);
+      if (!g.kind) {
+        if (Math.abs(span - g.from) > 24) g.kind = 'zoom';
+        else if (Math.hypot(mid.x - g.midFrom.x, mid.y - g.midFrom.y) > 10) g.kind = 'scroll';
+        if (g.kind) g.moved = true;
+      }
+      if (g.kind === 'scroll') send({ t: 'wh', dx: (g.mid.x - mid.x) * 4, dy: (g.mid.y - mid.y) * 4 });
+      if (g.kind === 'zoom') {
+        const r = stage.getBoundingClientRect();
+        const zoom = clamp(view.zoom * (span / g.span), 1, 5);
+        const px = mid.x - r.left, py = mid.y - r.top, k = zoom / view.zoom;
+        view.x = px - (g.mid.x - r.left - view.x) * k;
+        view.y = py - (g.mid.y - r.top - view.y) * k;
+        view.zoom = zoom;
+        paint();
+      }
+      Object.assign(g, { span, mid });
+      return;
+    }
+    const p = t[0];
+    if (!g.moved && Math.hypot(p.clientX - g.x, p.clientY - g.y) < 8) return;
+    if (!g.moved) {
+      g.moved = true;
+      clearTimeout(g.hold);
+      if (!options.trackpad) { g.dragging = true; send({ t: 'md', b: 0, ...at(g.x, g.y) }); }
+      else if (g.canDrag) { g.dragging = true; send({ t: 'md', b: 0 }); }
+    }
+    if (options.trackpad) send({ t: 'mr', dx: (p.clientX - g.lx) * 1.8, dy: (p.clientY - g.ly) * 1.8 });
+    else send({ t: 'mm', ...at(p.clientX, p.clientY) });
+    Object.assign(g, { lx: p.clientX, ly: p.clientY });
+  }, { passive: false });
+
+  function lift(e) {
+    e.preventDefault();
+    if (!g || e.touches.length) return;
+    clearTimeout(g.hold);
+    const now = performance.now();
+    if (e.type === 'touchend' && !g.moved && !g.done && now - g.start < 550) {
+      if (g.fingers === 2) click(2, options.trackpad ? {} : at(g.x, g.y));
+      else if (g.fingers === 1) {
+        // A second tap close to the first lands on the same spot, so Windows sees a double click.
+        const again = lastTap && now - lastTap.time < 450 && Math.hypot(g.x - lastTap.x, g.y - lastTap.y) < 30;
+        const spot = again ? lastTap : { x: g.x, y: g.y };
+        click(0, options.trackpad ? {} : at(spot.x, spot.y));
+        lastTap = { x: spot.x, y: spot.y, time: now };
+      }
+    }
+    drop();
+    g = null;
+  }
+  stage.addEventListener('touchend', lift, { passive: false });
+  stage.addEventListener('touchcancel', lift, { passive: false });
+
+  // --- keyboard ---
+  function unlatch() {
+    for (const code of latched) send({ t: 'ku', code });
+    latched.clear();
+    onLatch();
+  }
+  function press(code) {
+    send({ t: 'kd', code });
+    send({ t: 'ku', code });
+    unlatch();
+  }
+  function latch(code) {
+    if (latched.has(code)) { latched.delete(code); send({ t: 'ku', code }); }
+    else { latched.add(code); send({ t: 'kd', code }); }
+    onLatch();
+  }
+  const physical = (e) => {
+    if (!stage.offsetParent || e.target === typing || !e.code) return;
+    e.preventDefault();
+    send({ t: e.type === 'keydown' ? 'kd' : 'ku', code: e.code });
+  };
+  window.addEventListener('keydown', physical);
+  window.addEventListener('keyup', physical);
+  window.addEventListener('blur', () => { send({ t: 'release' }); latched.clear(); onLatch(); });
+
+  // On-screen keyboards do not say which key was pressed, so the typed text is compared instead.
+  const PAD = '        ';
+  let before = PAD, composing = false;
+  const reset = () => { typing.value = before = PAD; typing.setSelectionRange(PAD.length, PAD.length); };
+  reset();
+  typing.addEventListener('input', () => {
+    const now = typing.value;
+    let same = 0;
+    while (same < before.length && same < now.length && before[same] === now[same]) same++;
+    for (let i = same; i < before.length; i++) { send({ t: 'kd', code: 'Backspace' }); send({ t: 'ku', code: 'Backspace' }); }
+    const added = now.slice(same);
+    before = now;
+    if (latched.size && /^[a-z0-9 ]$/i.test(added)) press(added === ' ' ? 'Space' : /\d/.test(added) ? `Digit${added}` : `Key${added.toUpperCase()}`);
+    else if (added) { send({ t: 'text', s: added }); unlatch(); }
+    if (!composing && (now.length < 3 || now.length > 200)) reset();
+  });
+  typing.addEventListener('compositionstart', () => { composing = true; });
+  typing.addEventListener('compositionend', () => { composing = false; });
+  typing.addEventListener('focus', reset);
+
+  return {
+    press, latch, latched,
+    onLatch: (fn) => { onLatch = fn; },
+    reset() { view.zoom = 1; view.x = view.y = 0; paint(); latched.clear(); onLatch(); },
+  };
+}

@@ -1,0 +1,57 @@
+{
+  "name": "portal-remote",
+  "version": "0.1.0",
+  "description": "See and control your Windows PC from any browser",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/*.test.js\"",
+    "dist": "electron-builder --win nsis"
+  },
+  "author": "Portal",
+  "license": "UNLICENSED",
+  "private": true,
+  "productName": "Portal Remote",
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "koffi": "^3.5.1",
+    "qrcode": "^1.5.4",
+    "selfsigned": "^5.5.0",
+    "ws": "^8.23.4"
+  },
+  "build": {
+    "appId": "app.portal.remote",
+    "files": [
+      "src/**/*"
+    ],
+    "asarUnpack": [
+      "node_modules/koffi/**",
+      "node_modules/@koromix/**"
+    ],
+    "win": {
+      "signAndEditExecutable": false,
+      "icon": "build/icon.ico"
+    },
+    "afterPack": "scripts/after-pack.js",
+    "nsis": {
+      "artifactName": "PortalRemoteSetup.exe",
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Portal Remote",
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "Unknown-Guest",
+      "repo": "Portal-Remote"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "rcedit": "^5.0.2"
+  }
+}

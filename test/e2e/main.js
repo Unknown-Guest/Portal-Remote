@@ -1,0 +1,182 @@
+// Runs the real app parts in Electron and acts as the other device in a second window. Only mouse and
+// keyboard output is replaced, by a recorder. Run: npx electron test/e2e/main.js [folder for screenshots]
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const assert = require('assert');
+const electron = require('electron');
+const QRCode = require('qrcode');
+const { Host } = require('../../src/core/host');
+const makeApi = require('../../src/api');
+const totp = require('../../src/core/totp');
+
+const { app, BrowserWindow, ipcMain, session } = electron;
+app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion');
+app.on('window-all-closed', () => {});
+
+const shots = process.argv.slice(2).find((a) => !a.startsWith('-') && !a.endsWith('main.js'));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const PASSWORD = 'end to end password';
+
+let step = 'start';
+async function until(what, fn, ms = 20000) {
+  step = what;
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    // A page that is just being replaced cannot answer; ask again.
+    const value = await Promise.resolve().then(fn).catch(() => null);
+    if (value) return value;
+    await sleep(150);
+  }
+  throw new Error(`Timed out: ${what}`);
+}
+async function shot(win, name) {
+  if (!shots) return;
+  await sleep(500);
+  fs.mkdirSync(shots, { recursive: true });
+  fs.writeFileSync(path.join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+}
+const run = (win, js) => win.webContents.executeJavaScript(js, true);
+
+app.whenReady().then(async () => {
+  const log = [];
+  const rec = (name) => (...args) => log.push([name, ...args]);
+  const backend = { move: rec('move'), moveBy: rec('moveBy'), button: rec('button'), wheel: rec('wheel'), key: rec('key'), text: rec('text') };
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-e2e-'));
+  const router = { open: async () => ({ ip: '203.0.113.7', close: async () => {} }) };
+  const host = new Host({ electron, dataDir, backend, router });
+  const api = makeApi({ host, QRCode, updates: { get: () => ({ version: '0.1.1', status: 'Up to date', ready: '' }) }, startup: { get: () => true, set() {} }, copy() {} });
+  const admin = new BrowserWindow({ width: 1040, height: 900, show: true, webPreferences: { preload: path.join(__dirname, '../../src/host/preload.js') } });
+  ipcMain.handle('api', async (_e, name, args) => { try { return { value: await api(name, args) }; } catch (err) { return { error: err.message }; } });
+  host.on('change', () => admin.webContents.send('change'));
+  host.on('pending', () => admin.webContents.send('change'));
+
+  let failed = false;
+  try {
+    await admin.loadFile(path.join(__dirname, '../../src/host/index.html'));
+    await until('setup page', () => run(admin, '!!document.querySelector("input[type=password]")'));
+    await shot(admin, '01-pc-setup-password');
+    await api('password', [PASSWORD]);
+    await run(admin, 'draw(true)');
+    await until('QR code', () => run(admin, '!!document.querySelector(".qr svg")'));
+    await shot(admin, '02-pc-setup-authenticator');
+    const secret = await run(admin, 'enrol.secret');
+    await host.set({ enabled: true, outside: true, port: 18443 });
+    await api('authenticatorConfirm', [totp.codeAt(secret, totp.stepOf(Date.now()) - 1)]);
+    assert.ok(host.server.server, host.error);
+
+    const viewerSession = session.fromPartition('viewer');
+    viewerSession.setCertificateVerifyProc((_r, done) => done(0));
+    const viewer = new BrowserWindow({ width: 1100, height: 700, show: true, webPreferences: { session: viewerSession, backgroundThrottling: false } });
+    viewer.webContents.on('console-message', (e) => console.log('viewer:', e.message));
+    await viewer.loadURL('https://127.0.0.1:18443/');
+    await until('sign-in form', () => run(viewer, '!document.querySelector("#form").hidden'));
+    await shot(viewer, '03-device-sign-in');
+    await run(viewer, `password.value=${JSON.stringify(PASSWORD)};code.value=${JSON.stringify(totp.codeAt(secret, totp.stepOf(Date.now())))};document.querySelector('#form button').click()`);
+    await until('waiting for approval', () => run(viewer, '!document.querySelector("#waiting").hidden'));
+    await shot(viewer, '04-device-waiting');
+    await run(admin, 'draw()');
+    await until('approval box', () => run(admin, '!document.querySelector("#modal").hidden'));
+    await shot(admin, '05-pc-approve');
+    await run(admin, `[...document.querySelectorAll('#modal button')].find((b)=>b.textContent==='Allow').click()`);
+
+    await until('connection', () => host.server.live);
+    const size = await until('live picture', () => run(viewer, '(()=>{const v=document.querySelector("video");return v.videoWidth&&v.currentTime>0.5&&[v.videoWidth,v.videoHeight]})()'), 30000);
+    console.log('picture received', size.join('x'));
+    await until('overlay', () => host.overlay?.isVisible());
+    await shot(viewer, '06-device-connected');
+    await shot(host.overlay, '07-pc-connected-bar');
+    await run(admin, 'draw(true)');
+    await shot(admin, '08-pc-while-connected');
+
+    // Real mouse and keyboard events in the other device's window.
+    log.length = 0;
+    const [cx, cy] = (await run(viewer, '[innerWidth, innerHeight]')).map((n) => Math.round(n / 2));
+    const input = (e) => viewer.webContents.sendInputEvent(e);
+    viewer.focus();
+    viewer.webContents.focus();
+    input({ type: 'mouseMove', x: cx, y: cy });
+    input({ type: 'mouseDown', x: cx, y: cy, button: 'left', clickCount: 1 });
+    input({ type: 'mouseUp', x: cx, y: cy, button: 'left', clickCount: 1 });
+    input({ type: 'keyDown', keyCode: 'A' });
+    input({ type: 'keyUp', keyCode: 'A' });
+    input({ type: 'mouseWheel', x: cx, y: cy, deltaX: 0, deltaY: -120 });
+    await until('input to arrive', () => ['move', 'button', 'key', 'wheel'].every((n) => log.some((l) => l[0] === n)), 8000);
+    const b = host.screenBounds();
+    const [, x, y] = log.find((l) => l[0] === 'move');
+    assert.ok(Math.abs(x - (b.x + b.width / 2)) < b.width * 0.03 && Math.abs(y - (b.y + b.height / 2)) < b.height * 0.06, `click at the centre landed at ${x},${y} of ${b.width}x${b.height}`);
+    assert.deepStrictEqual(log.filter((l) => l[0] === 'key'), [['key', 0x1e, true], ['key', 0x1e, false]]);
+    console.log('input arrived', JSON.stringify(log.slice(0, 6)));
+
+    // Smooth mode, then a key held while disconnecting from the PC must be let go.
+    await run(viewer, `[...document.querySelectorAll('#bar button')].find((b)=>b.textContent==='Sharp').click()`);
+    await until('smooth mode', () => host.mode === 'smooth');
+    input({ type: 'keyDown', keyCode: 'Shift' });
+    await until('shift down', () => log.some((l) => l[1] === 0x2a && l[2]), 5000);
+    await run(host.overlay, 'document.querySelector("#stop").click()');
+    await until('disconnect', () => !host.server.live);
+    assert.ok(log.some((l) => l[1] === 0x2a && l[2] === false), 'held key was not released');
+    await until('device told', () => run(viewer, 'document.querySelector("#message").textContent==="DISCONNECTED"'));
+    assert.ok(!host.overlay && !host.capture);
+
+    // Remembered: password only.
+    await until('form', () => run(viewer, '!document.querySelector("#form").hidden && document.querySelector("#code").hidden'));
+    await shot(viewer, '09-device-remembered');
+    await run(viewer, `password.value=${JSON.stringify(PASSWORD)};document.querySelector('#form button').click()`);
+    await until('connected again', () => host.server.live);
+    await until('picture again', () => run(viewer, 'document.querySelector("video").currentTime>0.3'), 30000);
+    console.log('remembered device signed in with the password only');
+
+    // Phone size with touch.
+    viewer.webContents.debugger.attach('1.3');
+    const cdp = (m, p) => viewer.webContents.debugger.sendCommand(m, p);
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 780, deviceScaleFactor: 2, mobile: true });
+    await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    // Loaded again so that it starts as a phone would.
+    await viewer.loadURL('https://127.0.0.1:18443/');
+    await until('connect button', () => run(viewer, '!document.querySelector("#resume").hidden'));
+    await run(viewer, 'document.querySelector("#connect").click()');
+    await until('connected on the phone', () => host.server.live);
+    await until('picture on the phone', () => run(viewer, 'document.querySelector("video").currentTime>0.5'), 30000);
+    const phoneShot = async (name) => {
+      if (!shots) return;
+      await sleep(600);
+      const { data } = await cdp('Page.captureScreenshot', { format: 'png' });
+      fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(data, 'base64'));
+    };
+    assert.strictEqual(await run(viewer, 'innerWidth'), 390);
+    await sleep(800);
+    log.length = 0;
+    const touch = (type, points) => cdp('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+    await touch('touchStart', [[195, 400]]);
+    await touch('touchEnd', []);
+    await until('tap clicks', () => log.filter((l) => l[0] === 'button').length === 2, 5000);
+    log.length = 0;
+    await touch('touchStart', [[150, 400], [240, 400]]);
+    await touch('touchEnd', []);
+    await until('two fingers right click', () => log.some((l) => l[1] === 'right'), 5000);
+    log.length = 0;
+    await touch('touchStart', [[150, 450], [240, 450]]);
+    for (let i = 1; i <= 8; i++) await touch('touchMove', [[150, 450 - i * 10], [240, 450 - i * 10]]);
+    await touch('touchEnd', []);
+    await until('two fingers scroll down', () => log.some((l) => l[0] === 'wheel' && l[2] > 0), 5000);
+    console.log('touch works: tap, right click, scroll');
+    await run(viewer, 'drawBar()');
+    await phoneShot('10-phone-connected');
+    await run(viewer, `[...document.querySelectorAll('#bar button')].find((b)=>b.textContent==='Keys').click()`);
+    await phoneShot('11-phone-keys');
+    assert.ok(await run(viewer, 'document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll("#session button")].every((b)=>b.scrollWidth <= b.clientWidth + 1)'), 'something is cut off on the phone');
+    await run(viewer, `[...document.querySelectorAll('#bar button')].find((b)=>b.textContent==='Disconnect').click()`);
+    await until('disconnected from the device', () => !host.server.live);
+    await until('form', () => run(viewer, '!document.querySelector("#form").hidden'));
+    await phoneShot('12-phone-sign-in');
+    await run(admin, 'draw(true)');
+    await shot(admin, '13-pc-home');
+    console.log('END TO END PASSED');
+  } catch (err) {
+    failed = true;
+    console.error('END TO END FAILED', `after "${step}"`, err.stack || err, JSON.stringify(log.slice(-20)));
+  }
+  await host.close().catch(() => {});
+  app.exit(failed ? 1 : 0);
+});

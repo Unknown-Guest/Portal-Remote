@@ -1,0 +1,127 @@
+name: Build installer
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm test
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Every build gets a higher number than the last, which is how installed copies know to update.
+      - name: Number this build
+        id: version
+        shell: bash
+        run: |
+          version="$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')").$GITHUB_RUN_NUMBER"
+          npm version "$version" --no-git-tag-version
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check mouse and keyboard control on Windows
+        run: node scripts/input-check.js
+      - name: Run the whole app with a second window as the other device
+        shell: bash
+        timeout-minutes: 5
+        run: npx electron test/e2e/main.js e2e-screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: e2e-screenshots
+          if-no-files-found: ignore
+      - run: npm run dist -- --publish never
+      - name: Install it and check the app stays open
+        shell: pwsh
+        run: |
+          Start-Process dist\PortalRemoteSetup.exe -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Portal Remote.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'The installer did not install the app' }
+          Start-Sleep -Seconds 5
+          Stop-Process -Name 'Portal Remote' -Force -ErrorAction SilentlyContinue
+          $check = Start-Process $exe.FullName -ArgumentList '--self-check' -Wait -PassThru
+          if ($check.ExitCode -ne 0) { throw "The installed app cannot control the mouse and keyboard (code $($check.ExitCode))" }
+          $app = Start-Process $exe.FullName -PassThru
+          Start-Sleep -Seconds 20
+          if ($app.HasExited) { throw "The app closed by itself (code $($app.ExitCode))" }
+          Stop-Process -Name 'Portal Remote' -Force
+      - name: Check an installed copy updates itself
+        shell: pwsh
+        run: |
+          node scripts/old-build.js
+          npx electron-builder --win nsis --publish never --config old-build.json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not build the old copy' }
+          $server = Start-Process python -ArgumentList '-m','http.server','8123','--bind','127.0.0.1','--directory','dist' -PassThru
+          Start-Process dist-old\PortalRemoteSetup.exe -ArgumentList '/S' -Wait
+          $exe = (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Portal Remote.exe' | Select-Object -First 1).FullName
+          Start-Sleep -Seconds 5
+          Stop-Process -Name 'Portal Remote' -Force -ErrorAction SilentlyContinue
+          $app = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 90
+          # Before setup is finished, closing the window quits the app.
+          if (-not $app.CloseMainWindow()) { throw 'Could not close the app' }
+          $want = '${{ steps.version.outputs.version }}'
+          foreach ($i in 1..36) {
+            Start-Sleep -Seconds 5
+            $have = (Get-Item $exe -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
+            if ($have -like "$want*") { break }
+          }
+          Stop-Process $server
+          if ($have -notlike "$want*") { throw "Still on version $have, expected $want" }
+          Write-Host "Updated from 0.0.1 to $have"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PortalRemoteSetup
+          path: |
+            dist/PortalRemoteSetup.exe
+            dist/PortalRemoteSetup.exe.blockmap
+            dist/latest.yml
+          if-no-files-found: error
+
+  release:
+    needs: windows
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: PortalRemoteSetup
+      - name: Publish the installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v${{ needs.windows.outputs.version }}"
+          files="PortalRemoteSetup.exe PortalRemoteSetup.exe.blockmap latest.yml"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" $files --clobber
+          else
+            gh release create "$tag" $files --target "$GITHUB_SHA" --title "Portal Remote ${tag#v}" --notes "Download PortalRemoteSetup.exe and open it."
+          fi

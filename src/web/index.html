@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<title>Portal Remote</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="remote.css">
+</head>
+<body>
+
+<main id="signin" class="center-page">
+  <img class="logo" src="logo.png" alt="Portal">
+  <h1>Remote</h1>
+  <form id="form" class="panel" autocomplete="on">
+    <input id="password" type="password" placeholder="PASSWORD" aria-label="Password" autocomplete="current-password" required>
+    <input id="code" inputmode="numeric" maxlength="7" placeholder="AUTHENTICATOR CODE" aria-label="Authenticator code" autocomplete="one-time-code">
+    <input id="name" maxlength="40" placeholder="DEVICE NAME" aria-label="Device name">
+    <button class="primary" type="submit">Sign in</button>
+  </form>
+  <div id="resume" class="panel" hidden>
+    <button id="connect" class="primary">Connect</button>
+    <button id="signout">Sign out</button>
+  </div>
+  <div id="waiting" class="panel" hidden>
+    <h2>Waiting for the PC</h2>
+    <div id="number" class="number"></div>
+    <button id="cancel">Cancel</button>
+  </div>
+  <div id="message" class="error" role="alert"></div>
+</main>
+
+<div id="session" hidden>
+  <div id="stage">
+    <video id="video" autoplay playsinline muted></video>
+    <div id="status"></div>
+  </div>
+  <div id="top">
+    <nav id="bar"></nav>
+    <button id="handle" aria-label="Menu"></button>
+  </div>
+  <div id="keys" hidden></div>
+  <textarea id="typing" aria-label="Type on the PC" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+</div>
+
+<script src="icons.js"></script>
+<script src="control.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
