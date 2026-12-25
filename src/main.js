@@ -99,7 +99,8 @@ function start() {
     if (closed) return;
     e.preventDefault();
     closed = true;
-    Promise.race([host.close(), new Promise((r) => setTimeout(r, 4000))]).finally(() => app.quit());
+    // Asking to quit again straight away would be ignored, so it waits for the next turn.
+    Promise.race([host.close(), new Promise((r) => setTimeout(r, 4000))]).finally(() => setImmediate(() => app.quit()));
   });
 
   trayMenu();
