@@ -45,6 +45,12 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Check mouse and keyboard control on Windows
         run: node scripts/input-check.js
+      # The build machine's sound service is off by default.
+      - name: Start Windows sound
+        shell: pwsh
+        run: |
+          Start-Service Audiosrv -ErrorAction SilentlyContinue
+          Get-CimInstance Win32_SoundDevice | Select-Object Name, Status | Out-String | Write-Host
       - name: Run the whole app with a second window as the other device
         shell: bash
         timeout-minutes: 5

@@ -89,6 +89,7 @@ app.whenReady().then(async () => {
     await until('connection', () => host.server.live);
     const size = await until('live picture', () => run(viewer, '(()=>{const v=document.querySelector("video");return v.videoWidth&&v.currentTime>0.5&&[v.videoWidth,v.videoHeight]})()'), 30000);
     console.log('picture received', size.join('x'));
+    console.log('sound error:', host.soundError || 'none');
     console.log('sound tracks received', await run(viewer, 'document.querySelector("video").srcObject.getAudioTracks().length'));
     assert.match(admin.getTitle(), /CONNECTED: .+ \(127\.0\.0\.1\)/);
     assert.strictEqual(BrowserWindow.getAllWindows().filter((w) => w.isVisible() && w !== admin && w !== viewer).length, 0, 'an extra window is showing');

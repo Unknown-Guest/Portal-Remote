@@ -55,7 +55,7 @@ async function start(generation, wanted) {
   try {
     const grab = (audio) => navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 60, max: 60 } }, audio });
     // A PC with no sound device still shares its screen.
-    const stream = await (quality.sound ? grab({ echoCancellation: false, noiseSuppression: false, autoGainControl: false }).catch(() => grab(false)) : grab(false));
+    const stream = await (quality.sound ? grab({ echoCancellation: false, noiseSuppression: false, autoGainControl: false }).catch((err) => { main.send({ t: 'nosound', message: `${err.name}: ${err.message}`, n }); return grab(false); }) : grab(false));
     [track] = stream.getVideoTracks();
     pc = new RTCPeerConnection();
     pc.onicecandidate = (e) => { if (e.candidate) main.send({ t: 'ice', candidate: e.candidate.toJSON(), n }); };

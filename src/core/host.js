@@ -65,7 +65,7 @@ class Host extends EventEmitter {
     this.quality = clean();
     this.generation = 0;
     this.capture = this.blocker = this.publicTls = this.localTls = null;
-    this.trustedError = '';
+    this.trustedError = this.soundError = '';
     this.issuing = false;
     this.failedAt = 0;
     this.wireUp();
@@ -199,6 +199,10 @@ class Host extends EventEmitter {
       const copy = this.mapping && publicCandidate(m.candidate?.candidate, this.lanIp, this.mapping.ip);
       if (copy) this.server.send({ t: 'ice', candidate: { ...m.candidate, candidate: copy }, n: m.n });
       return undefined;
+    }
+    if (m.t === 'nosound') {
+      this.soundError = String(m.message).slice(0, 200);
+      return this.server.send({ t: 'nosound' });
     }
     if (m.t === 'error') return this.server.send({ t: 'error', message: 'SCREEN NOT AVAILABLE' });
     return undefined;

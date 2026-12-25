@@ -24,7 +24,7 @@ const options = { trackpad: store('trackpad') === '1', game: false };
 const PRESETS = { sharp: { height: 0, mbps: 40 }, balanced: { height: 0, mbps: 25 }, smooth: { height: 1080, mbps: 20 } };
 const quality = { preset: 'sharp', height: 0, fps: 60, mbps: 40, sound: true, speakers: true };
 try { Object.assign(quality, JSON.parse(store('quality') || '{}')); } catch { /* start fresh */ }
-let muted = store('muted') === '1', showStats = store('stats') === '1', panel = '';
+let muted = store('muted') === '1', showStats = store('stats') === '1', panel = '', noSound = false;
 
 let state = {}, ws = null, pc = null, offer = 0, queued = [], monitors = [], monitor = 0, retries = 0, watchdog = 0, poll = 0;
 const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
@@ -87,6 +87,7 @@ $('#signout').onclick = async () => { await api('/api/logout', {}); home(); };
 // --- connected ---
 function connect() {
   show('session');
+  noSound = false;
   $('#status').textContent = 'CONNECTING';
   clearTimeout(tuck);
   $('#bar').hidden = false;
@@ -106,6 +107,7 @@ function connect() {
     else if (m.t === 'bye') ended = m.reason;
     else if (m.t === 'clip') { const box = $('#clip'); if (box) { box.value = m.s; box.select(); navigator.clipboard?.writeText(m.s).catch(() => {}); note('RECEIVED'); } }
     else if (m.t === 'clip-done') note('SENT');
+    else if (m.t === 'nosound') { noSound = true; drawBar(); }
   };
   socket.onclose = async () => {
     if (ws !== socket) return;
@@ -191,7 +193,7 @@ function drawBar() {
   const opens = (name, id, label) => item(name, label, () => { panel = panel === id ? '' : id; clearTimeout(tuck); drawPanel(); drawBar(); }, { className: panel === id ? 'on' : '' });
   $('#bar').replaceChildren(...[
     opens('picture', 'picture', 'Picture'),
-    item(silent ? 'muted' : 'sound', silent ? 'Muted' : 'Sound', () => {
+    item(silent || noSound ? 'muted' : 'sound', noSound ? 'No sound' : silent ? 'Muted' : 'Sound', () => {
       muted = !silent;
       store('muted', muted ? '1' : '0');
       play();
