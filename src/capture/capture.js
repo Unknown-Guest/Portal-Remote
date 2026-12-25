@@ -1,33 +1,70 @@
-// Captures the screen and sends it straight to the other device over an encrypted WebRTC connection.
-let pc, sender, track, n = 0, waiting = [];
-const MODES = {
-  // Sharp keeps every pixel, for reading text. Smooth keeps the frame rate up, for games.
-  sharp: { hint: 'detail', keep: 'maintain-resolution', fps: 30, bitrate: 20e6, height: Infinity },
-  smooth: { hint: 'motion', keep: 'maintain-framerate', fps: 60, bitrate: 16e6, height: 1080 },
-};
+// Captures the screen and sound and sends them straight to the other device over an encrypted WebRTC connection.
+let pc, sender, track, quality, n = 0, waiting = [];
 
-async function tune(mode) {
-  const m = MODES[mode] || MODES.sharp;
+// Sharp text keeps every pixel; the others keep the frame rate up.
+const keeps = (q) => (q.preset === 'smooth' ? ['motion', 'maintain-framerate'] : q.preset === 'sharp' ? ['detail', 'maintain-resolution'] : ['motion', 'balanced']);
+
+async function tune() {
   if (!sender) return;
-  track.contentHint = m.hint;
+  const [hint, keep] = keeps(quality);
+  track.contentHint = hint;
   const params = sender.getParameters();
   if (!params.encodings?.length) return;
-  params.degradationPreference = m.keep;
-  Object.assign(params.encodings[0], { maxBitrate: m.bitrate, maxFramerate: m.fps, scaleResolutionDownBy: Math.max(1, (track.getSettings().height || 1080) / m.height) });
+  params.degradationPreference = keep;
+  const height = track.getSettings().height || 1080;
+  Object.assign(params.encodings[0], { maxBitrate: quality.mbps * 1e6, maxFramerate: quality.fps, scaleResolutionDownBy: quality.height ? Math.max(1, height / quality.height) : 1 });
   await sender.setParameters(params);
 }
 
-async function start(generation, mode) {
+// VP9 keeps text clean; H.264 is made by the graphics card on most PCs, which is faster for games.
+function prefer(transceiver) {
+  const first = quality.preset === 'sharp' ? 'video/VP9' : 'video/H264';
+  const codecs = RTCRtpReceiver.getCapabilities('video')?.codecs || [];
+  try { transceiver.setCodecPreferences([...codecs.filter((c) => c.mimeType === first), ...codecs.filter((c) => c.mimeType !== first)]); } catch { /* the default order works too */ }
+}
+
+// Without these the picture starts blurry while the speed is worked out, and sound is mono.
+function boost(sdp) {
+  const start = Math.min(12000, Math.round(quality.mbps * 500));
+  let kind = '';
+  const lines = sdp.split('\r\n');
+  const wanted = new Map();
+  for (const line of lines) {
+    if (line.startsWith('m=')) kind = line.slice(2).split(' ')[0];
+    const codec = /^a=rtpmap:(\d+) ([^/]+)/.exec(line);
+    if (!codec) continue;
+    if (kind === 'video' && !/^(rtx|red|ulpfec|flexfec)/i.test(codec[2])) wanted.set(codec[1], `x-google-start-bitrate=${start}`);
+    if (kind === 'audio' && codec[2].toLowerCase() === 'opus') wanted.set(codec[1], 'stereo=1;maxaveragebitrate=192000');
+  }
+  const done = new Set();
+  const out = lines.map((line) => {
+    const fmtp = /^a=fmtp:(\d+) /.exec(line);
+    if (!fmtp || !wanted.has(fmtp[1])) return line;
+    done.add(fmtp[1]);
+    return `${line};${wanted.get(fmtp[1])}`;
+  });
+  for (const [type, extra] of wanted) {
+    if (!done.has(type)) out.splice(out.findIndex((l) => l.startsWith(`a=rtpmap:${type} `)) + 1, 0, `a=fmtp:${type} ${extra}`);
+  }
+  return out.join('\r\n');
+}
+
+async function start(generation, wanted) {
   n = generation;
+  quality = wanted;
   try {
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 60 }, audio: false });
+    const grab = (audio) => navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 60, max: 60 } }, audio });
+    // A PC with no sound device still shares its screen.
+    const stream = await (quality.sound ? grab({ echoCancellation: false, noiseSuppression: false, autoGainControl: false }).catch(() => grab(false)) : grab(false));
     [track] = stream.getVideoTracks();
     pc = new RTCPeerConnection();
     pc.onicecandidate = (e) => { if (e.candidate) main.send({ t: 'ice', candidate: e.candidate.toJSON(), n }); };
     sender = pc.addTrack(track, stream);
+    prefer(pc.getTransceivers()[0]);
+    const [sound] = stream.getAudioTracks();
+    if (sound) pc.addTrack(sound, stream);
     await pc.setLocalDescription(await pc.createOffer());
     main.send({ t: 'offer', sdp: pc.localDescription.sdp, n });
-    pc.mode = mode;
   } catch (err) {
     main.send({ t: 'error', message: String(err), n });
   }
@@ -35,11 +72,11 @@ async function start(generation, mode) {
 
 main.on(async (m) => {
   try {
-    if (m.t === 'mode' && pc) { pc.mode = m.mode; await tune(m.mode); }
+    if (m.t === 'quality') { quality = { ...m.quality, sound: quality.sound }; await tune(); }
     else if (m.t === 'answer' && pc) {
-      await pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
+      await pc.setRemoteDescription({ type: 'answer', sdp: boost(m.sdp) });
       for (const c of waiting.splice(0)) await pc.addIceCandidate(c).catch(() => {});
-      await tune(pc.mode);
+      await tune();
     } else if (m.t === 'ice' && pc && m.candidate) {
       if (pc.remoteDescription) await pc.addIceCandidate(m.candidate);
       else waiting.push(m.candidate);

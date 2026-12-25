@@ -35,6 +35,13 @@ test('the address is https, and only a signed-in device gets the live connection
   assert.match((await request('/')).data, /Portal Remote/);
   assert.strictEqual((await request('/../core/auth.js')).status, 404);
   assert.strictEqual((await request('/%2e%2e/core/auth.js')).status, 404);
+  const served = () => new Promise((r) => {
+    const s = require('tls').connect({ port: server.port, host: '127.0.0.1', rejectUnauthorized: false }, () => { r(s.getPeerCertificate().fingerprint256); s.destroy(); });
+  });
+  const other = await certificate(fs.mkdtempSync(path.join(os.tmpdir(), 'pr-')), '127.0.0.1');
+  assert.notStrictEqual(await served(), other.fingerprint);
+  server.setCertificate(other);
+  assert.strictEqual(await served(), other.fingerprint, 'the new certificate is served without restarting');
   const redirect = await new Promise((r) => http.get(`http://127.0.0.1:${server.port}/x`, r));
   assert.strictEqual(redirect.headers.location, `${origin}/x`);
   assert.strictEqual((await request('/api/login', { body: {} })).status, 404, 'no header, no sign-in');

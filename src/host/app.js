@@ -74,7 +74,7 @@ function home() {
   const s = state;
   const busy = !!s.connected;
   const port = el('input', { type: 'number', className: 'short', value: s.port, ariaLabel: 'Port', disabled: busy });
-  const save = (change) => call('settings', { enabled: s.enabled, outside: s.outside, port: s.port, ...change });
+  const save = (change) => call('settings', { enabled: s.enabled, outside: s.outside, trusted: s.trusted, port: s.port, ...change });
   port.onchange = safely(async () => { await save({ port: port.value }); await draw(true); });
   const address = (label, url) => (url ? item(el('span', { className: 'value' }, url), label, btn('link', 'Copy', () => call('copy', url))) : null);
 
@@ -84,6 +84,8 @@ function home() {
   const access = card('Remote access',
     item(el('span', {}, el('span', { className: `dot${s.on ? ' on' : ''}` }), ` ${s.on ? 'ON' : 'OFF'}`), null, toggle(s.enabled, (enabled) => save({ enabled }), 'Remote access', busy)),
     item('Outside your network', null, toggle(s.outside, (outside) => save({ outside }), 'Outside your network', busy)),
+    item('Trusted certificate', s.trust === 'GETTING' ? 'Getting' : s.trustedUntil ? `Until ${when(s.trustedUntil)}` : null, toggle(s.trusted, (trusted) => save({ trusted }), 'Trusted certificate', busy || !s.outside)),
+    s.trusted && s.trustedError ? el('div', { className: 'error' }, s.trustedError) : null,
     item('Port', null, port),
     item('Start with Windows', null, toggle(s.startup, (on) => call('startup', on), 'Start with Windows', busy)),
     s.error ? el('div', { className: 'error' }, s.error) : null);

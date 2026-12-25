@@ -71,3 +71,17 @@ test('a router that refuses one port gets the others closed again', async () => 
   router.close();
   assert.deepStrictEqual(calls, ['AddPortMapping', 'AddPortMapping', 'DeletePortMapping']);
 });
+
+test('picture settings from the other device stay within limits', () => {
+  const { clean, restarts } = require('../src/core/quality');
+  assert.deepStrictEqual(clean({ preset: '__proto__', height: 9, fps: 500, mbps: 1e9 }), { preset: 'sharp', height: 0, fps: 60, mbps: 80, sound: true, speakers: true });
+  assert.strictEqual(clean(null).mbps, 40);
+  assert.strictEqual(restarts(clean({ preset: 'balanced' }), clean({ preset: 'smooth' })), false);
+  assert.strictEqual(restarts(clean({ preset: 'sharp' }), clean({ preset: 'smooth' })), true);
+});
+
+test('a certificate is replaced while there are days left on it', () => {
+  const { due } = require('../src/core/trusted');
+  assert.ok(due(null) && due({ until: Date.now() + 86400000 }));
+  assert.ok(!due({ until: Date.now() + 5 * 86400000 }));
+});

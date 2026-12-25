@@ -1,5 +1,5 @@
 // Everything that runs on the PC while it can be reached: the address, the router, the screen capture, the
-// mouse and keyboard, and the bar that shows someone is connected.
+// mouse, the keyboard and the clipboard.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -10,6 +10,8 @@ const { Server } = require('./server');
 const { Input } = require('./input');
 const upnp = require('./upnp');
 const { certificate } = require('./certificate');
+const trusted = require('./trusted');
+const { clean, restarts } = require('./quality');
 
 const SRC = path.join(__dirname, '..');
 const MEDIA_PORTS = 8; // UDP ports above the web port, for the picture
@@ -36,13 +38,14 @@ function publicCandidate(candidate, lanIp, publicIp) {
 }
 
 class Host extends EventEmitter {
-  constructor({ electron, dataDir, backend, router = upnp }) {
+  constructor({ electron, dataDir, backend, router = upnp, authority = trusted }) {
     super();
     this.electron = electron;
     this.dataDir = dataDir;
     this.router = router;
+    this.authority = authority;
     this.file = path.join(dataDir, 'settings.json');
-    this.cfg = { enabled: true, outside: false, port: 8443 };
+    this.cfg = { enabled: true, outside: false, trusted: false, port: 8443 };
     try { this.cfg = { ...this.cfg, ...JSON.parse(fs.readFileSync(this.file, 'utf8')) }; } catch { /* first run */ }
     const { safeStorage } = electron;
     const sealed = () => safeStorage.isEncryptionAvailable();
@@ -59,9 +62,12 @@ class Host extends EventEmitter {
     this.mapping = null;
     this.error = this.routerError = this.fingerprint = '';
     this.monitor = 0;
-    this.mode = 'sharp';
+    this.quality = clean();
     this.generation = 0;
-    this.capture = this.overlay = this.blocker = null;
+    this.capture = this.blocker = this.publicTls = this.localTls = null;
+    this.trustedError = '';
+    this.issuing = false;
+    this.failedAt = 0;
     this.wireUp();
   }
 
@@ -70,10 +76,8 @@ class Host extends EventEmitter {
     this.auth.on('log', () => this.emit('change'));
     this.server.on('connected', (live) => {
       this.input.release();
-      this.mode = 'sharp';
+      this.quality = clean();
       this.monitor = this.primaryIndex();
-      this.showOverlay(live);
-      this.startCapture();
       this.stayAwake();
       this.emit('connected', live);
       this.emit('change');
@@ -82,16 +86,13 @@ class Host extends EventEmitter {
       this.input.release();
       if (this.server.live) return;
       this.stopCapture();
-      this.hideOverlay();
       this.stayAwake();
+      this.emit('disconnected');
       this.emit('change');
     });
     this.server.on('message', (m) => this.fromViewer(m));
     this.electron.ipcMain.on('capture', (e, m) => {
       if (e.sender === this.capture?.webContents && m.n === this.generation) this.fromCapture(m);
-    });
-    this.electron.ipcMain.on('overlay-disconnect', (e) => {
-      if (e.sender === this.overlay?.webContents) this.server.disconnect();
     });
   }
 
@@ -112,7 +113,16 @@ class Host extends EventEmitter {
 
   // --- the other device ---
   fromViewer(m) {
-    if (m.t === 'ready') return this.sendMonitors();
+    if (m.t === 'ready') {
+      this.quality = clean(m.quality);
+      this.sendMonitors();
+      return this.startCapture();
+    }
+    if (m.t === 'clip-set') {
+      if (typeof m.s !== 'string') return undefined;
+      return this.clipboard(m.s.slice(0, 100000));
+    }
+    if (m.t === 'clip-get') return this.clipboard();
     if (m.t === 'monitor') {
       if (!Number.isInteger(m.i) || !this.displays()[m.i] || m.i === this.monitor) return undefined;
       this.input.release();
@@ -120,9 +130,11 @@ class Host extends EventEmitter {
       this.sendMonitors();
       return this.startCapture();
     }
-    if (m.t === 'mode') {
-      this.mode = m.mode === 'smooth' ? 'smooth' : 'sharp';
-      return this.toCapture({ t: 'mode', mode: this.mode });
+    if (m.t === 'quality') {
+      const before = this.quality;
+      this.quality = clean(m.quality);
+      // Some changes need the capture started again; the rest apply to the running one.
+      return restarts(before, this.quality) ? this.startCapture() : this.toCapture({ t: 'quality', quality: this.quality });
     }
     if (m.t === 'answer' || m.t === 'ice') {
       if (m.n !== this.generation) return undefined;
@@ -131,16 +143,30 @@ class Host extends EventEmitter {
     return this.input.handle(m);
   }
 
+  // Puts text on the PC's clipboard, or sends back what is on it.
+  async clipboard(text) {
+    const { live } = this.server;
+    try {
+      let reply = { t: 'clip-done' };
+      if (text === undefined) reply = { t: 'clip', s: String(await this.electron.clipboard.readText()).slice(0, 100000) };
+      else await this.electron.clipboard.writeText(text);
+      // Only the device that asked gets the answer.
+      if (this.server.live === live) this.server.send(reply);
+    } catch { /* another program is holding the clipboard */ }
+  }
+
   // --- screen capture, in a window nobody sees ---
   async createCapture() {
     const { BrowserWindow, session, desktopCapturer } = this.electron;
     const ses = session.fromPartition('capture');
+    // The PC's sound can only be captured this way on Windows.
+    const audio = this.quality.sound && process.platform === 'win32' ? (this.quality.speakers ? 'loopback' : 'loopbackWithMute') : null;
     ses.setDisplayMediaRequestHandler(async (_request, callback) => {
       try {
         const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
         const display = this.displays()[this.monitor];
         const video = sources.find((s) => s.display_id === String(display?.id)) || sources[this.monitor] || sources[0];
-        callback(video ? { video } : {});
+        callback(video ? { video, ...(audio && { audio }) } : {});
       } catch { callback({}); }
     });
     const win = new BrowserWindow({ show: false, webPreferences: { session: ses, preload: path.join(SRC, 'capture', 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false } });
@@ -158,7 +184,7 @@ class Host extends EventEmitter {
     if (n !== this.generation || !this.server.live) return win.destroy();
     this.capture = win;
     // Capturing needs to look like it was asked for by a click.
-    return win.webContents.executeJavaScript(`start(${n}, ${JSON.stringify(this.mode)})`, true).catch(() => {});
+    return win.webContents.executeJavaScript(`start(${n}, ${JSON.stringify({ ...this.quality, sound: this.quality.sound && process.platform === 'win32' })})`, true).catch(() => {});
   }
   stopCapture() {
     this.generation++;
@@ -178,36 +204,6 @@ class Host extends EventEmitter {
     return undefined;
   }
 
-  // --- the bar that says someone is connected ---
-  showOverlay(live) {
-    this.hideOverlay();
-    const { BrowserWindow, screen } = this.electron;
-    const area = screen.getPrimaryDisplay().workArea;
-    const width = 560, height = 52;
-    const win = new BrowserWindow({
-      width, height, x: Math.round(area.x + (area.width - width) / 2), y: area.y, frame: false, resizable: false, movable: true,
-      minimizable: false, maximizable: false, closable: false, fullscreenable: false, show: false, backgroundColor: '#000000', title: 'Portal Remote',
-      webPreferences: { preload: path.join(SRC, 'host', 'overlay-preload.js'), contextIsolation: true, sandbox: true },
-    });
-    this.overlay = win;
-    win.setAlwaysOnTop(true, 'screen-saver');
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-    // If the bar cannot be shown, nobody stays connected.
-    const failed = () => { if (this.overlay === win) this.server.disconnect(); };
-    win.webContents.on('render-process-gone', failed);
-    win.loadFile(path.join(SRC, 'host', 'overlay.html'), { query: { name: live.device.name, ip: live.ip } }).then(() => win.showInactive(), failed);
-    this.keepOnTop = setInterval(() => {
-      if (win.isDestroyed()) return failed();
-      if (!win.isVisible()) win.showInactive();
-      return win.moveTop();
-    }, 2000);
-  }
-  hideOverlay() {
-    clearInterval(this.keepOnTop);
-    const win = this.overlay;
-    this.overlay = null;
-    if (win && !win.isDestroyed()) win.destroy();
-  }
   // The screen must not sleep while someone is watching it, or the PC while it is meant to be reachable.
   stayAwake() {
     const { powerSaveBlocker } = this.electron;
@@ -220,14 +216,18 @@ class Host extends EventEmitter {
   // --- turning it on and off ---
   async apply() {
     await this.close();
-    this.error = this.routerError = '';
+    this.error = this.routerError = this.trustedError = '';
+    this.publicTls = null;
+    this.failedAt = 0;
     this.lanIp = await lanAddress();
     if (this.cfg.enabled && this.auth.isSetUp()) {
       try {
         const tls = await certificate(this.dataDir, this.lanIp);
+        this.localTls = tls;
         this.fingerprint = tls.fingerprint;
         await this.server.listen(this.cfg.port, tls);
         if (this.cfg.outside) await this.openRouter();
+        this.trust(); // not waited for: the PC can be reached while the certificate is fetched
         this.refresh = setInterval(() => this.check(), 10 * 60000);
       } catch (err) {
         this.error = err.message;
@@ -253,10 +253,38 @@ class Host extends EventEmitter {
     const ip = await lanAddress();
     if (ip !== this.lanIp && !this.server.live) return this.apply();
     if (this.cfg.outside && this.server.server) await this.openRouter();
+    await this.trust();
     return this.emit('change');
   }
-  async set({ enabled, outside, port }) {
-    const next = { enabled: !!enabled, outside: !!outside, port: Math.round(Number(port)) || 8443 };
+  // Uses a certificate browsers trust for the public address, fetching or replacing it when needed.
+  async trust() {
+    const { mapping } = this;
+    if (!this.cfg.trusted || !mapping || !this.server.server || this.issuing) return;
+    const { ip } = mapping;
+    const use = (tls) => {
+      this.publicTls = tls;
+      this.fingerprint = tls.fingerprint;
+      this.server.setCertificate(tls);
+    };
+    const have = this.authority.saved(this.dataDir, ip);
+    if (have) use(have);
+    // Failures are not retried for an hour, so the certificate service is not flooded.
+    if (!this.authority.due(have) || Date.now() - this.failedAt < 3600000) return;
+    this.issuing = true;
+    this.emit('change');
+    try {
+      const made = await this.authority.issue({ dataDir: this.dataDir, ip, lanIp: this.lanIp, router: this.router });
+      if (this.mapping?.ip === ip && this.server.server && this.cfg.trusted) use(made);
+      this.trustedError = '';
+    } catch (err) {
+      this.failedAt = Date.now();
+      this.trustedError = String(err.message || err).slice(0, 160);
+    }
+    this.issuing = false;
+    this.emit('change');
+  }
+  async set({ enabled, outside, trusted: wantTrusted = this.cfg.trusted, port }) {
+    const next = { enabled: !!enabled, outside: !!outside, trusted: !!wantTrusted, port: Math.round(Number(port)) || 8443 };
     if (next.port < 1024 || next.port > 65535 - MEDIA_PORTS) throw new Error('Choose a port from 1024 to 65527');
     this.cfg = next;
     fs.mkdirSync(this.dataDir, { recursive: true });
@@ -270,7 +298,6 @@ class Host extends EventEmitter {
     this.mapping = null;
     await this.server.close();
     this.stopCapture();
-    this.hideOverlay();
     if (mapping) await mapping.close().catch(() => {});
   }
   state() {
@@ -280,6 +307,7 @@ class Host extends EventEmitter {
       setUp: this.auth.isSetUp(), hasPassword: !!this.auth.data.hash, ...this.cfg, on, error: this.error, routerError: this.routerError, fingerprint: this.fingerprint,
       home: on ? `https://${this.lanIp}:${this.cfg.port}` : '', away: this.publicUrl(),
       connected: live ? { name: live.device.name, ip: live.ip, since: live.since } : null,
+      trust: this.issuing ? 'GETTING' : this.publicTls ? 'ON' : '', trustedUntil: this.publicTls?.until || 0, trustedError: this.trustedError,
       devices: this.auth.devices(), pending: this.auth.waiting(), signins: this.auth.data.signins,
     };
   }

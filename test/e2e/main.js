@@ -9,8 +9,9 @@ const QRCode = require('qrcode');
 const { Host } = require('../../src/core/host');
 const makeApi = require('../../src/api');
 const totp = require('../../src/core/totp');
+const { presence } = require('../../src/core/presence');
 
-const { app, BrowserWindow, ipcMain, session } = electron;
+const { app, BrowserWindow, ipcMain, session, nativeImage, clipboard } = electron;
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion');
 app.on('window-all-closed', () => {});
 
@@ -48,6 +49,11 @@ app.whenReady().then(async () => {
   const api = makeApi({ host, QRCode, updates: { get: () => ({ version: '0.1.1', status: 'Up to date', ready: '' }) }, startup: { get: () => true, set() {} }, copy() {} });
   const admin = new BrowserWindow({ width: 1040, height: 900, show: true, webPreferences: { preload: path.join(__dirname, '../../src/host/preload.js') } });
   ipcMain.handle('api', async (_e, name, args) => { try { return { value: await api(name, args) }; } catch (err) { return { error: err.message }; } });
+  const tray = new electron.Tray(path.join(__dirname, '../../src/web/icon.png'));
+  const shown = presence({ win: admin, tray, nativeImage });
+  host.on('connected', (live) => shown.connected(live));
+  host.on('disconnected', () => shown.disconnected());
+  admin.on('close', (e) => shown.holds(e));
   host.on('change', () => admin.webContents.send('change'));
   host.on('pending', () => admin.webContents.send('change'));
 
@@ -83,9 +89,15 @@ app.whenReady().then(async () => {
     await until('connection', () => host.server.live);
     const size = await until('live picture', () => run(viewer, '(()=>{const v=document.querySelector("video");return v.videoWidth&&v.currentTime>0.5&&[v.videoWidth,v.videoHeight]})()'), 30000);
     console.log('picture received', size.join('x'));
-    await until('overlay', () => host.overlay?.isVisible());
+    console.log('sound tracks received', await run(viewer, 'document.querySelector("video").srcObject.getAudioTracks().length'));
+    assert.match(admin.getTitle(), /CONNECTED: .+ \(127\.0\.0\.1\)/);
+    assert.strictEqual(BrowserWindow.getAllWindows().filter((w) => w.isVisible() && w !== admin && w !== viewer).length, 0, 'an extra window is showing');
+    // Closing the PC window while someone is connected must not hide it.
+    admin.close();
+    await sleep(500);
+    assert.ok(!admin.isDestroyed() && (admin.isVisible() || admin.isMinimized()), 'the window was hidden while connected');
+    admin.restore();
     await shot(viewer, '06-device-connected');
-    await shot(host.overlay, '07-pc-connected-bar');
     await run(admin, 'draw(true)');
     await shot(admin, '08-pc-while-connected');
 
@@ -108,17 +120,57 @@ app.whenReady().then(async () => {
     assert.deepStrictEqual(log.filter((l) => l[0] === 'key'), [['key', 0x1e, true], ['key', 0x1e, false]]);
     console.log('input arrived', JSON.stringify(log.slice(0, 6)));
 
-    // Smooth mode, then a key held while disconnecting from the PC must be let go.
-    await run(viewer, `[...document.querySelectorAll('#bar button')].find((b)=>b.textContent==='Sharp').click()`);
-    await until('smooth mode', () => host.mode === 'smooth');
+    const press = (scope, text) => run(viewer, `[...document.querySelectorAll('${scope} button')].find((b)=>b.textContent===${JSON.stringify(text)}).click()`);
+    const playing = () => run(viewer, '(()=>{const v=document.querySelector("video");return v.videoWidth&&v.currentTime>0.5})()');
+
+    // Picture settings: a new mode restarts the capture with another video format and the picture comes back.
+    await press('#bar', 'Picture');
+    await run(viewer, `[...document.querySelectorAll('#panel .switch')].find((d)=>d.textContent==='Stats').querySelector('input').click()`);
+    await until('numbers about the connection', () => run(viewer, '/FPS/.test(document.querySelector("#stats").textContent)'));
+    console.log('stats', await run(viewer, 'document.querySelector("#stats").textContent'));
+    await shot(viewer, '07-device-picture');
+    const first = host.generation;
+    await press('#panel', 'Smooth');
+    await until('smooth mode', () => host.quality.preset === 'smooth' && host.generation > first);
+    await until('picture in smooth mode', playing, 30000);
+    await press('#panel', '720p');
+    await until('720p picture', () => run(viewer, 'document.querySelector("video").videoHeight===720'), 30000);
+    console.log('picture settings work');
+
+    await press('#bar', 'Shortcuts');
+    log.length = 0;
+    await press('#panel', 'Task Manager');
+    await until('shortcut', () => log.filter((l) => l[0] === 'key').length === 6, 5000);
+    assert.deepStrictEqual(log.filter((l) => l[0] === 'key').map((l) => [l[1], l[2]]), [[0x1d, true], [0x2a, true], [0x01, true], [0x01, false], [0x2a, false], [0x1d, false]]);
+    await shot(viewer, '08-device-shortcuts');
+
+    await press('#bar', 'Clipboard');
+    log.length = 0;
+    await run(viewer, 'document.querySelector("#clip").focus()');
+    input({ type: 'keyDown', keyCode: 'B' });
+    input({ type: 'char', keyCode: 'b' });
+    input({ type: 'keyUp', keyCode: 'B' });
+    await sleep(300);
+    assert.strictEqual(log.length, 0, 'typing in the clipboard box reached the PC');
+    await run(viewer, 'document.querySelector("#clip").value="from the other device"');
+    await press('#panel', 'Send to PC');
+    await until('clipboard sent', async () => (await clipboard.readText()) === 'from the other device', 5000);
+    await clipboard.writeText('from the PC');
+    await press('#panel', 'Get from PC');
+    await until('clipboard received', () => run(viewer, 'document.querySelector("#clip").value==="from the PC"'), 5000);
+    console.log('shortcuts and clipboard work');
+    await press('#bar', 'Clipboard');
+    viewer.webContents.focus();
+    log.length = 0;
+    // A key held while disconnecting from the PC must be let go.
     input({ type: 'keyDown', keyCode: 'Shift' });
     await until('shift down', () => log.some((l) => l[1] === 0x2a && l[2]), 5000);
-    // The click closes the bar, so it may be gone before it can answer.
-    run(host.overlay, 'document.querySelector("#stop").click()').catch(() => {});
+    await run(admin, 'draw(true)');
+    await run(admin, `[...document.querySelectorAll('button')].find((b)=>b.textContent==='Disconnect').click()`);
     await until('disconnect', () => !host.server.live);
     assert.ok(log.some((l) => l[1] === 0x2a && l[2] === false), 'held key was not released');
     await until('device told', () => run(viewer, 'document.querySelector("#message").textContent==="DISCONNECTED"'));
-    assert.ok(!host.overlay && !host.capture);
+    assert.ok(!host.capture && admin.getTitle() === 'Portal Remote');
 
     // Remembered: password only.
     await until('form', () => run(viewer, '!document.querySelector("#form").hidden && document.querySelector("#code").hidden'));

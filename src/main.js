@@ -4,12 +4,13 @@ const QRCode = require('qrcode');
 const { Host } = require('./core/host');
 const { updater } = require('./core/updater');
 const makeApi = require('./api');
+const { presence } = require('./core/presence');
 
-const { app, BrowserWindow, ipcMain, shell, Menu, Tray, Notification, clipboard, dialog } = electron;
+const { app, BrowserWindow, ipcMain, Menu, Tray, Notification, clipboard, dialog, nativeImage } = electron;
 // Real network addresses are needed to connect to this PC; only this app is affected.
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion');
 
-let win, host, tray, quitting = false;
+let win, host, tray, shown, quitting = false;
 const hidden = process.argv.includes('--hidden');
 const loginItem = { args: ['--hidden'] };
 const show = () => { if (!win || win.isDestroyed()) return; win.show(); win.restore(); win.focus(); };
@@ -47,7 +48,7 @@ function start() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   // Closing the window keeps the app in the tray, so the PC can still be reached.
-  win.on('close', (e) => { if (!quitting && host.cfg.enabled && host.auth.isSetUp()) { e.preventDefault(); win.hide(); } else if (!quitting) app.quit(); });
+  win.on('close', (e) => { if (!quitting && shown?.holds(e)) return; if (!quitting && host.cfg.enabled && host.auth.isSetUp()) { e.preventDefault(); win.hide(); } else if (!quitting) app.quit(); });
   win.once('ready-to-show', () => { if (!hidden || !host.auth.isSetUp()) win.show(); });
 
   tray = new Tray(icon);
@@ -62,6 +63,7 @@ function start() {
     ]));
   };
   tray.on('click', show);
+  shown = presence({ win, tray, nativeImage });
 
   const updates = updater({
     app,
@@ -80,7 +82,9 @@ function start() {
   });
 
   host.on('change', () => { trayMenu(); if (!win.isDestroyed()) win.webContents.send('change'); });
+  host.on('disconnected', () => shown.disconnected());
   host.on('connected', (live) => {
+    shown.connected(live);
     new Notification({ title: 'Portal Remote', body: `${live.device.name} connected from ${live.ip}`, icon }).show();
   });
   // A new device needs a yes from someone at this PC.

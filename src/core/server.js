@@ -58,7 +58,12 @@ class Server extends EventEmitter {
       server.listen(port, resolve);
     });
     this.server = server;
+    this.secure = secure;
     this.port = server.address().port;
+  }
+  // Swaps the certificate for new connections; people already connected stay connected.
+  setCertificate({ key, cert }) {
+    this.secure?.setSecureContext({ key, cert, minVersion: 'TLSv1.2' });
   }
   async close() {
     const { server } = this;

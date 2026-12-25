@@ -8,6 +8,8 @@ const PATHS = {
   power: 'M12 3v9M6.300 6.800a8 8 0 1 0 11.400 0', link: 'M10 14l4-4M9 7l2-2a4 4 0 0 1 6 6l-2 2M15 17l-2 2a4 4 0 0 1-6-6l2-2',
   check: 'M5 12l5 5 9-10', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', key: 'M8 11a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM11 12l8-8M16 7l3 3', refresh: 'M20 11a8 8 0 1 0-2.300 6.300M20 4v7h-7',
   left: 'M19 12H5M11 6l-6 6 6 6', right: 'M5 12h14M13 6l6 6-6 6', up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6',
+  sound: 'M4 9h4l5-4v14l-5-4H4zM16.500 8.500a5 5 0 0 1 0 7M19 6a9 9 0 0 1 0 12', muted: 'M4 9h4l5-4v14l-5-4H4zM16 9.500l5 5M21 9.500l-5 5',
+  picture: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15.500 9h.01', clip: 'M9 4h6v3H9zM9 5.500H5V21h14V5.500h-4M8 12h8M8 16h5', bolt: 'M9 3h9L12 10h6L7 21l3-8H6z',
   signin: 'M14 4h6v16h-6M8 8l4 4-4 4M12 12H3',
 };
 function icon(name) {

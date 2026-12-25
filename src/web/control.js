@@ -157,7 +157,8 @@ function control({ stage, video, typing, send, options }) {
     onLatch();
   }
   const physical = (e) => {
-    if (!stage.offsetParent || e.target === typing || !e.code) return;
+    // Typing in a box on this page stays on this page.
+    if (!stage.offsetParent || e.target === typing || !e.code || e.target.matches?.('textarea, input')) return;
     e.preventDefault();
     send({ t: e.type === 'keydown' ? 'kd' : 'ku', code: e.code });
   };

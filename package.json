@@ -13,6 +13,7 @@
   "private": true,
   "productName": "Portal Remote",
   "dependencies": {
+    "acme-client": "^5.4.0",
     "electron-updater": "^6.8.11",
     "koffi": "^3.5.1",
     "qrcode": "^1.5.4",

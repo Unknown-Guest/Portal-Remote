@@ -50,8 +50,8 @@ async function open(ports, localIp, find = discover) {
     }
   };
   try {
-    for (const { port, protocol } of ports) {
-      await soap(svc, 'AddPortMapping', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: protocol, NewInternalPort: port,
+    for (const { port, internal, protocol } of ports) {
+      await soap(svc, 'AddPortMapping', { NewRemoteHost: '', NewExternalPort: port, NewProtocol: protocol, NewInternalPort: internal ?? port,
         NewInternalClient: localIp, NewEnabled: 1, NewPortMappingDescription: 'Portal Remote', NewLeaseDuration: 0 });
       done.push({ port, protocol });
     }

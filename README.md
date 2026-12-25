@@ -19,9 +19,23 @@ After that, the device only needs the password.
 
 ## Away from home
 
-Turn on **Outside your network**. The app asks your router to open TCP port 8443 and UDP ports 8444 to 8451 and shows the **Away** address. If the router refuses, turn on UPnP in the router, or forward those ports yourself.
+Turn on **Outside your network**. The app asks your router to open TCP port 8443 and UDP ports 8444 to 8451 and shows the **Away** address. If the router refuses, turn on UPnP in the router, or forward those ports yourself. Type the whole address, including `https://` and `:8443`.
+
+### No browser warning
+
+Turn on **Trusted certificate** and the away address gets a certificate from [Let's Encrypt](https://letsencrypt.org/repository/), so browsers accept it without a warning. Turning it on agrees to their terms.
+
+- Your public IP address is listed in public certificate logs.
+- The certificate lasts six days and is replaced automatically. Each time, port 80 is opened on your router for a few seconds.
+- It only covers the away address. The home address still shows the warning.
 
 A browser remembers a device separately for each address. To use an approved device away from home without approving it again, connect at home and press **Remember for away**.
+
+## Picture and sound
+
+**Picture** on the other device chooses Sharp (text), Balanced or Smooth (games), the resolution, frames a second and a speed limit. **Stats** shows what you are actually getting. **PC speakers** off keeps the sound on the other device only.
+
+While someone is connected the app stays on the PC's taskbar with a red dot, the tray icon turns red, and closing the window only minimises it.
 
 ## Controls
 

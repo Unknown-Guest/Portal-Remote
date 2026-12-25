@@ -18,7 +18,13 @@ const store = (key, value) => {
   } catch { /* private browsing */ }
   return null;
 };
-const options = { trackpad: store('trackpad') === '1', game: false, smooth: store('smooth') === '1' };
+const options = { trackpad: store('trackpad') === '1', game: false };
+
+// Picture and sound, remembered on this device.
+const PRESETS = { sharp: { height: 0, mbps: 40 }, balanced: { height: 0, mbps: 25 }, smooth: { height: 1080, mbps: 20 } };
+const quality = { preset: 'sharp', height: 0, fps: 60, mbps: 40, sound: true, speakers: true };
+try { Object.assign(quality, JSON.parse(store('quality') || '{}')); } catch { /* start fresh */ }
+let muted = store('muted') === '1', showStats = store('stats') === '1', panel = '';
 
 let state = {}, ws = null, pc = null, offer = 0, queued = [], monitors = [], monitor = 0, retries = 0, watchdog = 0, poll = 0;
 const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
@@ -88,7 +94,7 @@ function connect() {
   const socket = new WebSocket(`wss://${location.host}/ws`);
   ws = socket;
   let ended = '';
-  socket.onopen = () => { send({ t: 'ready' }); if (options.smooth) send({ t: 'mode', mode: 'smooth' }); };
+  socket.onopen = () => send({ t: 'ready', quality });
   socket.onmessage = async (e) => {
     const m = JSON.parse(e.data);
     if (m.t === 'offer') await answer(m);
@@ -98,6 +104,8 @@ function connect() {
     } else if (m.t === 'monitors') { monitors = m.list; monitor = m.current; controls.reset(); drawBar(); }
     else if (m.t === 'error') $('#status').textContent = m.message;
     else if (m.t === 'bye') ended = m.reason;
+    else if (m.t === 'clip') { const box = $('#clip'); if (box) { box.value = m.s; box.select(); navigator.clipboard?.writeText(m.s).catch(() => {}); note('RECEIVED'); } }
+    else if (m.t === 'clip-done') note('SENT');
   };
   socket.onclose = async () => {
     if (ws !== socket) return;
@@ -117,13 +125,16 @@ async function answer(m) {
   peer.onicecandidate = (e) => { if (e.candidate) send({ t: 'ice', candidate: e.candidate.toJSON(), n: m.n }); };
   peer.ontrack = (e) => {
     // No buffering: the newest picture matters more than a perfectly even one.
-    try { e.receiver.jitterBufferTarget = 0; } catch { /* not supported */ }
+    if (e.track.kind === 'video') try { e.receiver.jitterBufferTarget = 0; } catch { /* not supported */ }
     $('#video').srcObject = e.streams[0];
-    $('#video').play().catch(() => {});
+    play();
   };
   await peer.setRemoteDescription({ type: 'offer', sdp: m.sdp });
   if (pc !== peer) return;
-  await peer.setLocalDescription(await peer.createAnswer());
+  const made = await peer.createAnswer();
+  // Asks for the sound in stereo.
+  made.sdp = made.sdp.replace(/(a=fmtp:\d+ minptime=[^\r\n]*)/g, '$1;stereo=1');
+  await peer.setLocalDescription(made);
   send({ t: 'answer', sdp: peer.localDescription.sdp, n: m.n });
   for (const c of queued.splice(0)) peer.addIceCandidate(c).catch(() => {});
   clearTimeout(watchdog);
@@ -131,13 +142,23 @@ async function answer(m) {
 }
 // On a wide screen the bar would cover part of the PC, so it tucks away by itself; the handle brings it back.
 let tuck = 0;
+// Browsers may refuse to play sound until the page has been pressed; the picture starts muted then.
+function play() {
+  const video = $('#video');
+  video.muted = muted;
+  video.play().catch(() => {
+    video.muted = true;
+    video.play().catch(() => {});
+    drawBar();
+  });
+}
 $('#video').onplaying = () => {
   $('#status').textContent = '';
   retries = 0;
   clearTimeout(tuck);
   if (innerWidth > innerHeight) tuck = setTimeout(() => { $('#bar').hidden = true; }, 5000);
 };
-$('#bar').addEventListener('pointerdown', () => clearTimeout(tuck));
+$('#top').addEventListener('pointerdown', () => clearTimeout(tuck));
 function stop() {
   clearTimeout(watchdog);
   ws = null;
@@ -145,6 +166,9 @@ function stop() {
   pc = null;
   $('#video').srcObject = null;
   $('#keys').hidden = true;
+  panel = '';
+  drawPanel();
+  $('#stats').hidden = true;
   $('#typing').blur();
   if (document.pointerLockElement) document.exitPointerLock();
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -163,11 +187,14 @@ function item(name, label, onclick, props = {}) {
 }
 function drawBar() {
   const away = state.away && state.away !== location.origin;
+  const silent = muted || $('#video').muted;
+  const opens = (name, id, label) => item(name, label, () => { panel = panel === id ? '' : id; clearTimeout(tuck); drawPanel(); drawBar(); }, { className: panel === id ? 'on' : '' });
   $('#bar').replaceChildren(...[
-    item(options.smooth ? 'smooth' : 'sharp', options.smooth ? 'Smooth' : 'Sharp', () => {
-      options.smooth = !options.smooth;
-      store('smooth', options.smooth ? '1' : '0');
-      send({ t: 'mode', mode: options.smooth ? 'smooth' : 'sharp' });
+    opens('picture', 'picture', 'Picture'),
+    item(silent ? 'muted' : 'sound', silent ? 'Muted' : 'Sound', () => {
+      muted = !silent;
+      store('muted', muted ? '1' : '0');
+      play();
       drawBar();
     }),
     touch
@@ -179,6 +206,8 @@ function drawBar() {
       }, { className: options.game ? 'on' : '' }),
     item('keyboard', 'Keyboard', () => { const t = $('#typing'); if (document.activeElement === t) t.blur(); else t.focus(); }),
     item('keys', 'Keys', () => { $('#keys').hidden = !$('#keys').hidden; drawBar(); }, { className: $('#keys').hidden ? '' : 'on' }),
+    opens('bolt', 'shortcuts', 'Shortcuts'),
+    opens('clip', 'clipboard', 'Clipboard'),
     monitors.length > 1 && item('screen', `Screen ${monitor + 1}`, () => send({ t: 'monitor', i: (monitor + 1) % monitors.length })),
     document.fullscreenEnabled && item('full', 'Full screen', fullscreen),
     away && item('link', 'Remember for away', async () => {
@@ -188,6 +217,78 @@ function drawBar() {
     item('power', 'Disconnect', async () => { await api('/api/logout', {}); leave(); }, { className: 'danger' }),
   ].filter(Boolean));
 }
+
+// --- the panels under the bar ---
+const note = (text) => { const n = $('#note'); if (n) n.textContent = text; };
+function change(next) {
+  Object.assign(quality, next);
+  store('quality', JSON.stringify(quality));
+  send({ t: 'quality', quality });
+  drawPanel();
+}
+const choices = (label, list, current, pick) => el('div', { className: 'choice' }, el('span', { className: 'label-small', textContent: label }),
+  el('div', { className: 'row' }, ...list.map(([value, text]) => el('button', { type: 'button', textContent: text, className: value === current ? 'on' : '', onclick: () => pick(value) }))));
+function flip(label, checked, onchange) {
+  const input = el('input', { type: 'checkbox', checked, ariaLabel: label });
+  input.onchange = () => onchange(input.checked);
+  return el('div', { className: 'switch' }, el('span', { className: 'label-small', textContent: label }), el('span', { className: 'toggle-switch' }, input, el('span', { className: 'toggle-slider' })));
+}
+function picture() {
+  const speed = el('input', { type: 'range', min: 3, max: 80, value: quality.mbps, ariaLabel: 'Speed limit' });
+  const shown = el('span', { className: 'label-small', textContent: `Speed limit \u00b7 ${quality.mbps} Mbps` });
+  speed.oninput = () => { shown.textContent = `Speed limit \u00b7 ${speed.value} Mbps`; };
+  speed.onchange = () => change({ mbps: Number(speed.value) });
+  return [
+    choices('Mode', [['sharp', 'Sharp'], ['balanced', 'Balanced'], ['smooth', 'Smooth']], quality.preset, (preset) => change({ preset, ...PRESETS[preset] })),
+    choices('Resolution', [[0, 'Full'], [1440, '1440p'], [1080, '1080p'], [720, '720p']], quality.height, (height) => change({ height })),
+    choices('Frames a second', [[30, '30'], [60, '60']], quality.fps, (fps) => change({ fps })),
+    el('div', { className: 'choice' }, shown, speed),
+    flip('Sound', quality.sound, (sound) => change({ sound })),
+    flip('PC speakers', quality.speakers, (speakers) => change({ speakers })),
+    flip('Stats', showStats, (on) => { showStats = on; store('stats', on ? '1' : '0'); $('#stats').hidden = !on; }),
+  ];
+}
+const SHORTCUTS = [['Desktop', 'MetaLeft', 'KeyD'], ['Switch window', 'AltLeft', 'Tab'], ['Close window', 'AltLeft', 'F4'], ['Task Manager', 'ControlLeft', 'ShiftLeft', 'Escape'],
+  ['File Explorer', 'MetaLeft', 'KeyE'], ['All windows', 'MetaLeft', 'Tab'], ['Copy', 'ControlLeft', 'KeyC'], ['Paste', 'ControlLeft', 'KeyV'], ['Undo', 'ControlLeft', 'KeyZ'], ['Save', 'ControlLeft', 'KeyS']];
+function chord(codes) {
+  for (const code of codes) send({ t: 'kd', code });
+  for (const code of [...codes].reverse()) send({ t: 'ku', code });
+}
+const shortcuts = () => [el('div', { className: 'tiles' }, ...SHORTCUTS.map(([label, ...codes]) => el('button', { type: 'button', textContent: label, onmousedown: (e) => e.preventDefault(), onclick: () => chord(codes) })))];
+function clipboard() {
+  const box = el('textarea', { id: 'clip', rows: 4, placeholder: 'TEXT', ariaLabel: 'Clipboard text', maxLength: 100000 });
+  return [box, el('div', { className: 'row' },
+    el('button', { type: 'button', textContent: 'Send to PC', onclick: () => send({ t: 'clip-set', s: box.value }) }),
+    el('button', { type: 'button', textContent: 'Get from PC', onclick: () => send({ t: 'clip-get' }) }),
+    el('span', { id: 'note', className: 'label-small' }))];
+}
+function drawPanel() {
+  const make = { picture, shortcuts, clipboard }[panel];
+  $('#panel').hidden = !make;
+  $('#panel').replaceChildren(...(make ? make() : []));
+}
+
+// --- numbers about the connection ---
+let last = null;
+setInterval(async () => {
+  if (!showStats || !pc) { $('#stats').hidden = true; return; }
+  const report = await pc.getStats().catch(() => null);
+  if (!report) return;
+  let video = null, pair = null;
+  for (const r of report.values()) {
+    if (r.type === 'inbound-rtp' && r.kind === 'video') video = r;
+    if (r.type === 'candidate-pair' && r.nominated) pair = r;
+  }
+  if (!video) return;
+  const before = last && last.id === video.id ? last : null;
+  last = { id: video.id, at: video.timestamp, bytes: video.bytesReceived, frames: video.framesDecoded };
+  if (!before) return;
+  const seconds = (video.timestamp - before.at) / 1000;
+  if (seconds <= 0) return;
+  $('#stats').hidden = false;
+  $('#stats').textContent = [`${video.frameWidth || 0}\u00d7${video.frameHeight || 0}`, `${Math.round((video.framesDecoded - before.frames) / seconds)} FPS`,
+    `${(((video.bytesReceived - before.bytes) * 8) / seconds / 1e6).toFixed(1)} Mbps`, pair?.currentRoundTripTime !== undefined ? `${Math.round(pair.currentRoundTripTime * 1000)} ms` : ''].filter(Boolean).join(' \u00b7 ');
+}, 1000);
 async function fullscreen() {
   if (document.fullscreenElement) return document.exitFullscreen();
   await document.documentElement.requestFullscreen();
@@ -197,7 +298,9 @@ async function fullscreen() {
 }
 $('#handle').append(icon('menu'));
 $('#handle').onclick = () => {
-  clearTimeout(tuck); $('#bar').hidden = !$('#bar').hidden; };
+  clearTimeout(tuck); $('#bar').hidden = !$('#bar').hidden;
+  if ($('#bar').hidden) { panel = ''; drawPanel(); drawBar(); }
+};
 
 const KEYS = [['Esc', 'Escape'], ['Tab', 'Tab'], ['Ctrl', 'ControlLeft', true], ['Alt', 'AltLeft', true], ['Shift', 'ShiftLeft', true], ['Win', 'MetaLeft', true], ['Del', 'Delete'], ['Enter', 'Enter'],
   ['F2', 'F2'], ['F5', 'F5'], ['F11', 'F11'], ['Home', 'Home'], ['End', 'End'], ['PgUp', 'PageUp'], ['PgDn', 'PageDown'], ['Bksp', 'Backspace'],
