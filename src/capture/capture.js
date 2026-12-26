@@ -1,5 +1,16 @@
 // Captures the screen and sound and sends them straight to the other device over an encrypted WebRTC connection.
-let pc, sender, track, quality, n = 0, waiting = [];
+let pc, sender, track, quality, n = 0, waiting = [], still = null;
+
+// Exact pictures of still parts are for reading; games, and a chosen lower resolution, do without.
+function sharpen() {
+  const wanted = quality.sharpen && quality.preset !== 'smooth' && !quality.height;
+  if (wanted && !still && track) still = watchStill(track, (m) => main.send({ ...m, n }));
+  else if (!wanted && still) {
+    still.stop();
+    still = null;
+    main.send({ t: 'still-reset', n });
+  }
+}
 
 // Sharp text keeps every pixel; the others keep the frame rate up.
 // Away from home nothing is held fixed: holding the resolution on a slow line stops the picture moving.
@@ -69,6 +80,7 @@ async function start(generation, wanted) {
     if (sound) pc.addTrack(sound, stream);
     await pc.setLocalDescription(await pc.createOffer());
     main.send({ t: 'offer', sdp: pc.localDescription.sdp, n });
+    sharpen();
   } catch (err) {
     main.send({ t: 'error', message: String(err), n });
   }
@@ -76,7 +88,8 @@ async function start(generation, wanted) {
 
 main.on(async (m) => {
   try {
-    if (m.t === 'quality') { quality = { ...m.quality, sound: quality.sound, away: quality.away }; await tune(); }
+    if (m.t === 'quality') { quality = { ...m.quality, sound: quality.sound, away: quality.away }; sharpen(); await tune(); }
+    else if (m.t === 'still-ok') still?.received();
     else if (m.t === 'answer' && pc) {
       await pc.setRemoteDescription({ type: 'answer', sdp: boost(m.sdp) });
       for (const c of waiting.splice(0)) await pc.addIceCandidate(c).catch(() => {});

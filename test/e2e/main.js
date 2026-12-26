@@ -152,6 +152,27 @@ app.whenReady().then(async () => {
     assert.ok(!admin.isDestroyed() && (admin.isVisible() || admin.isMinimized()), 'the window was hidden while connected');
     admin.restore();
     await shot(viewer, '06-device-connected');
+
+    // A part of the screen that holds still is sent again as an exact picture, and taken back when it changes.
+    const covered = () => run(viewer, '(()=>{const c=document.querySelector("#sharp");if(!c.width)return 0;const d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;let n=0;for(let i=3;i<d.length;i+=400)if(d[i])n++;return n/Math.ceil(d.length/400)})()');
+    await until('exact picture of the still screen', async () => (await covered()) > 0.3, 20000);
+    console.log('exact picture covers', Math.round((await covered()) * 100) + '% of the screen');
+    // The video alone against the video with the exact picture over it, for comparison.
+    const page = new BrowserWindow({ x: 0, y: 0, width: 420, height: 220, frame: false, backgroundColor: '#ffffff', alwaysOnTop: true, focusable: false });
+    await page.loadURL('data:text/html,' + encodeURIComponent('<body style="margin:8px;font:11px sans-serif;background:#fff;overflow:hidden">' + [['#d00', '#fff'], ['#00d', '#fff'], ['#0a0', '#fff'], ['#f55', '#000'], ['#59f', '#000'], ['#000', '#fff'], ['#c0c', '#fff'], ['#e70', '#123']].map(([c, b]) => `<div style="color:${c};background:${b};padding:3px">The quick brown fox jumps over the lazy dog 0123456789 il1|</div>`).join('')));
+    await sleep(3000);
+    const crops = await run(viewer, `(()=>{const v=document.querySelector("video"),c=document.querySelector("#sharp");const out=[];for(const top of [false,true]){const k=document.createElement("canvas");k.width=420;k.height=220;const g=k.getContext("2d");g.drawImage(v,0,0,420,220,0,0,420,220);if(top)g.drawImage(c,0,0,420,220,0,0,420,220);out.push(k.toDataURL())}return out})()`);
+    crops.forEach((url, i) => fs.writeFileSync(path.join(shots, `crop-${i ? 'exact' : 'video'}.png`), Buffer.from(url.split(',')[1], 'base64')));
+    page.destroy();
+    await sleep(2500);
+    // Something new on the PC's screen: the old picture there goes away.
+    const cover = new BrowserWindow({ x: 0, y: 0, width: 500, height: 400, frame: false, backgroundColor: '#ff0000', alwaysOnTop: true, focusable: false });
+    const corner = () => run(viewer, '(()=>{const c=document.querySelector("#sharp");const d=c.getContext("2d").getImageData(200,200,1,1).data;return d[3]?(d[0]>200&&d[1]<60?"red":"other"):"clear"})()');
+    await until('old picture taken back or renewed', async () => (await corner()) !== 'other', 8000);
+    await until('new content sent exactly', async () => (await corner()) === 'red', 15000);
+    cover.destroy();
+    await until('and taken back again', async () => (await corner()) !== 'red', 8000);
+    console.log('exact pictures follow the screen');
     await run(admin, 'draw(true)');
     await shot(admin, '08-pc-while-connected');
 

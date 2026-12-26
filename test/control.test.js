@@ -74,7 +74,7 @@ test('a router that refuses one port gets the others closed again', async () => 
 
 test('picture settings from the other device stay within limits', () => {
   const { clean, restarts } = require('../src/core/quality');
-  assert.deepStrictEqual(clean({ preset: '__proto__', height: 9, fps: 500, mbps: 1e9 }), { preset: 'sharp', height: 0, fps: 60, mbps: 80, sound: true, speakers: true });
+  assert.deepStrictEqual(clean({ preset: '__proto__', height: 9, fps: 500, mbps: 1e9 }), { preset: 'sharp', height: 0, fps: 60, mbps: 80, sound: true, speakers: true, sharpen: true });
   assert.strictEqual(clean(null).mbps, 40);
   assert.strictEqual(restarts(clean({ preset: 'balanced' }), clean({ preset: 'smooth' })), false);
   assert.strictEqual(restarts(clean({ preset: 'sharp' }), clean({ preset: 'smooth' })), true);
@@ -84,4 +84,31 @@ test('a certificate is replaced while there are days left on it', () => {
   const { due } = require('../src/core/trusted');
   assert.ok(due(null) && due({ until: Date.now() + 86400000 }));
   assert.ok(!due({ until: Date.now() + 5 * 86400000 }));
+});
+
+test('still parts of the screen are sent once, and taken back when they change', () => {
+  const { Tiles, mark } = require('../src/capture/still');
+  const tiles = new Tiles(300, 200); // 3 by 2
+  const marks = [1, 2, 3, 4, 5, 6];
+  assert.deepStrictEqual(tiles.update(marks, 0), []);
+  assert.deepStrictEqual(tiles.ready(100), []);
+  assert.deepStrictEqual(tiles.ready(400), [[0, 0, 300, 128], [0, 128, 300, 72]]);
+  assert.deepStrictEqual(tiles.ready(900), []);
+  marks[4] = 9;
+  assert.deepStrictEqual(tiles.update(marks, 1000), [[128, 128, 128, 72]]);
+  assert.deepStrictEqual(tiles.ready(1400), [[128, 128, 128, 72]]);
+  // A single changed byte changes the mark, and only of its own tile.
+  const bytes = new Uint8Array(256 * 128);
+  const read = () => [0, 128].map((x) => mark(new Uint32Array(bytes.buffer), bytes, [[1, 1]], [{ offset: 0, stride: 256 }], x, 0, 256, 128));
+  const before = read();
+  bytes[127 * 256 + 200] = 1;
+  const after = read();
+  assert.ok(before[0] === after[0] && before[1] !== after[1]);
+});
+
+test('exact pictures leave room for the pointer', () => {
+  const { clearOf } = require('../src/core/sharp');
+  assert.ok(!clearOf([0, 0, 128, 128], { x: 60, y: 60 }));
+  assert.ok(clearOf([512, 0, 128, 128], { x: 60, y: 60 }));
+  assert.ok(clearOf([0, 0, 128, 128], null));
 });

@@ -11,6 +11,7 @@ function clean(q = {}) {
     mbps: Number.isFinite(q?.mbps) ? Math.min(80, Math.max(3, Math.round(q.mbps))) : PRESETS[preset].mbps,
     sound: q?.sound !== false,
     speakers: q?.speakers !== false,
+    sharpen: q?.sharpen !== false,
   };
 }
 // Sharp uses a different video format from the others, and sound is chosen when capture starts.

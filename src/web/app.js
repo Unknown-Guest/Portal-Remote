@@ -23,13 +23,14 @@ let mouseButtons = touch && store('buttons') !== '0';
 
 // Picture and sound, remembered on this device.
 const PRESETS = { sharp: { height: 0, mbps: 40 }, balanced: { height: 0, mbps: 25 }, smooth: { height: 1080, mbps: 20 } };
-const quality = { preset: 'sharp', height: 0, fps: 60, mbps: 40, sound: true, speakers: true };
+const quality = { preset: 'sharp', height: 0, fps: 60, mbps: 40, sound: true, speakers: true, sharpen: true };
 try { Object.assign(quality, JSON.parse(store('quality') || '{}')); } catch { /* start fresh */ }
 let muted = store('muted') === '1', ownPointer = store('pointer') === '1', stretch = store('stretch') === '1', showStats = store('stats') === '1', panel = '', noSound = false;
 
 let state = {}, heard = 0, ws = null, pc = null, offer = 0, queued = [], monitors = [], monitor = 0, retries = 0, watchdog = 0, poll = 0;
 const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
-const controls = control({ stage: $('#stage'), video: $('#video'), typing: $('#typing'), send, options });
+const exact = stills($('#sharp'), () => { fitVideo(); }, () => send({ t: 'sharp-ok' }));
+const controls = control({ stage: $('#stage'), video: $('#video'), over: $('#sharp'), onPoint: (p) => exact.point(p), typing: $('#typing'), send, options });
 
 // --- signing in ---
 let view = 'form';
@@ -107,6 +108,9 @@ function open() {
       if (pc?.remoteDescription) pc.addIceCandidate(m.candidate).catch(() => {});
       else queued.push(m.candidate);
     } else if (m.t === 'monitors') { monitors = m.list; if (m.current !== monitor) controls.fit(); monitor = m.current; controls.release(); drawBar(); fromHome.monitors(); }
+    else if (m.t === 'sharp') { if (view === 'session') exact.draw(m); }
+    else if (m.t === 'sharp-gone') exact.gone(m);
+    else if (m.t === 'sharp-reset') exact.reset();
     else if (m.t === 'error') $('#status').textContent = m.message;
     else if (m.t === 'bye') ended = m.reason;
     else if (m.t === 'home') { if (view === 'session') back(); }
@@ -204,6 +208,7 @@ async function signOut() {
 }
 async function answer(m) {
   pc?.close();
+  exact.reset();
   offer = m.n;
   queued = [];
   const peer = new RTCPeerConnection();
@@ -251,6 +256,7 @@ function closeScreen() {
   pc?.close();
   pc = null;
   $('#video').srcObject = null;
+  exact.reset();
   $('#keys').hidden = true;
   panel = '';
   drawPanel();
@@ -329,9 +335,14 @@ pointer();
 // Stretching the PC's picture to fill a bigger window blurs it, so by default it is never shown larger than it is.
 function fitVideo() {
   const video = $('#video');
-  const exact = !stretch && !touch && video.videoWidth;
-  video.style.maxWidth = exact ? `${video.videoWidth / devicePixelRatio}px` : '';
-  video.style.maxHeight = exact ? `${video.videoHeight / devicePixelRatio}px` : '';
+  // The PC's own size, so the picture does not shrink when a slow line lowers the video's.
+  const sharp = $('#sharp');
+  const width = Math.max(video.videoWidth, sharp.width), height = width === sharp.width ? sharp.height : video.videoHeight;
+  const unstretched = !stretch && !touch && width;
+  for (const node of [video, sharp]) {
+    node.style.maxWidth = unstretched ? `${width / devicePixelRatio}px` : '';
+    node.style.maxHeight = unstretched ? `${height / devicePixelRatio}px` : '';
+  }
 }
 $('#video').addEventListener('resize', fitVideo);
 window.addEventListener('resize', fitVideo);
@@ -345,6 +356,7 @@ function picture() {
     choices('Resolution', [[0, 'Full'], [1440, '1440p'], [1080, '1080p'], [720, '720p']], quality.height, (height) => change({ height })),
     choices('Frames a second', [[30, '30'], [60, '60']], quality.fps, (fps) => change({ fps })),
     el('div', { className: 'choice' }, shown, speed),
+    quality.preset !== 'smooth' && !quality.height && flip('Sharp when still', quality.sharpen, (sharpen) => change({ sharpen })),
     flip('Sound', quality.sound, (sound) => change({ sound })),
     flip('PC speakers', quality.speakers, (speakers) => change({ speakers })),
     !touch && flip('Stretch to fit', stretch, (on) => { stretch = on; store('stretch', on ? '1' : '0'); fitVideo(); }),

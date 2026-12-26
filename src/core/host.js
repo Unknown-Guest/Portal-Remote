@@ -14,6 +14,7 @@ const trusted = require('./trusted');
 const system = require('./system');
 const { Files } = require('./files');
 const { clean, restarts } = require('./quality');
+const { cut } = require('./sharp');
 
 const SRC = path.join(__dirname, '..');
 const MEDIA_PORTS = 8; // UDP ports above the web port, for the picture
@@ -173,6 +174,7 @@ class Host extends EventEmitter {
       if (m.n !== this.generation) return undefined;
       return this.toCapture(m.t === 'answer' ? { t: 'answer', sdp: String(m.sdp) } : { t: 'ice', candidate: m.candidate });
     }
+    if (m.t === 'sharp-ok') return this.toCapture({ t: 'still-ok' });
     if (m.t === 'md' && this.watching) this.clickedAt = Date.now();
     return this.input.handle(m);
   }
@@ -283,7 +285,33 @@ class Host extends EventEmitter {
     this.capture = null;
   }
   toCapture(m) { this.capture?.webContents.send('capture', m); }
+  // Sends the still parts of the screen as exact pictures.
+  async sharpen({ width, height, rects }) {
+    const n = this.generation;
+    let tiles = [];
+    try {
+      const sources = await this.electron.desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width, height } });
+      const display = this.displays()[this.monitor];
+      const image = (sources.find((s) => s.display_id === String(display?.id)) || sources[this.monitor] || sources[0])?.thumbnail;
+      if (n !== this.generation) return;
+      const size = image.getSize();
+      // A grab of another size would not line up with the video.
+      if (size.width === width && size.height === height) {
+        const at = this.electron.screen.getCursorScreenPoint();
+        const b = display.bounds;
+        const pointer = at.x >= b.x && at.y >= b.y && at.x < b.x + b.width && at.y < b.y + b.height
+          ? { x: ((at.x - b.x) / b.width) * width, y: ((at.y - b.y) / b.height) * height } : null;
+        tiles = cut(image, rects, pointer);
+      }
+    } catch { /* the video alone carries on */ }
+    if (n !== this.generation) return;
+    if (tiles.length) this.server.send({ t: 'sharp', width, height, tiles });
+    else this.toCapture({ t: 'still-ok' });
+  }
   fromCapture(m) {
+    if (m.t === 'still') return this.sharpen(m);
+    if (m.t === 'still-gone') return this.server.send({ t: 'sharp-gone', width: m.width, height: m.height, rects: m.rects });
+    if (m.t === 'still-reset') return this.server.send({ t: 'sharp-reset' });
     if (m.t === 'offer') return this.server.send({ t: 'offer', sdp: m.sdp, n: m.n });
     if (m.t === 'ice') {
       this.server.send({ t: 'ice', candidate: m.candidate, n: m.n });

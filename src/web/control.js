@@ -1,5 +1,5 @@
 // Mouse, keyboard and touch on this device, turned into messages for the PC.
-function control({ stage, video, typing, send, options }) {
+function control({ stage, video, over, typing, send, options, onPoint = () => {} }) {
   const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
   const view = { zoom: 1, x: 0, y: 0 };
   const latched = new Set();
@@ -8,7 +8,8 @@ function control({ stage, video, typing, send, options }) {
   const held = new Map();
 
   // Where a point on this screen falls on the PC's screen, from 0 to 1. The picture has black bars around it.
-  function at(clientX, clientY) {
+  const at = (x, y) => { const p = place(x, y); onPoint(p); return p; };
+  function place(clientX, clientY) {
     const r = video.getBoundingClientRect();
     const vw = video.videoWidth || 16, vh = video.videoHeight || 9;
     const scale = Math.min(r.width / vw, r.height / vh);
@@ -76,7 +77,9 @@ function control({ stage, video, typing, send, options }) {
     const r = stage.getBoundingClientRect();
     view.x = clamp(view.x, r.width * (1 - view.zoom), 0);
     view.y = clamp(view.y, r.height * (1 - view.zoom), 0);
-    video.style.transform = view.zoom > 1 ? `translate(${view.x}px,${view.y}px) scale(${view.zoom})` : '';
+    const transform = view.zoom > 1 ? `translate(${view.x}px,${view.y}px) scale(${view.zoom})` : '';
+    video.style.transform = transform;
+    if (over) over.style.transform = transform;
     onState();
   }
   // Turning the phone changes the room there is; the zoom stays.
