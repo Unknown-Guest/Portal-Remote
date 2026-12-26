@@ -40,6 +40,8 @@ function publicCandidate(candidate, lanIp, publicIp) {
   return p.join(' ');
 }
 
+const { version } = require('../../package.json');
+
 class Host extends EventEmitter {
   constructor({ electron, dataDir, backend, filesDir, router = upnp, authority = trusted, power = system.power, apps = null, lookup = upnp.publicAddress }) {
     super();
@@ -138,7 +140,7 @@ class Host extends EventEmitter {
       this.sendMonitors();
       return this.startCapture();
     }
-    if (m.t === 'ping') return this.server.send({ t: 'pong' });
+    if (m.t === 'ping') return this.server.send({ t: 'pong', version });
     if (m.t === 'stop') {
       this.watching = false;
       this.input.release();

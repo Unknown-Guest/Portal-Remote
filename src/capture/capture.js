@@ -33,10 +33,9 @@ async function tune() {
   await sender.setParameters(params);
 }
 
-// H.264 is made by the graphics card on most PCs, which is much quicker. VP9 keeps moving text cleaner,
-// and is only worth its delay when there are no exact pictures to do that.
+// H.264 is made by the graphics card on most PCs, which is much quicker than the other formats.
 function prefer(transceiver) {
-  const first = quality.preset === 'sharp' && !exactly(quality) ? 'video/VP9' : 'video/H264';
+  const first = 'video/H264';
   const codecs = RTCRtpReceiver.getCapabilities('video')?.codecs || [];
   try { transceiver.setCodecPreferences([...codecs.filter((c) => c.mimeType === first), ...codecs.filter((c) => c.mimeType !== first)]); } catch { /* the default order works too */ }
 }

@@ -219,6 +219,8 @@ app.whenReady().then(async () => {
     await until('controller release', () => log.slice(before).some((l) => l[0] === 'button' && l[2] === false), 5000);
     await run(viewer, 'navigator.getGamepads=()=>[];1');
     console.log('controller works');
+    // The page knows which version it was opened from, so it can fetch itself again after an update.
+    assert.strictEqual(await run(viewer, 'built'), require('../../package.json').version);
     await run(admin, 'draw(true)');
     await shot(admin, '08-pc-while-connected');
 

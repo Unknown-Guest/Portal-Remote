@@ -30,7 +30,7 @@ if (!store('speeds') && quality.mbps === { sharp: 40, balanced: 25, smooth: 20 }
 store('speeds', '2');
 let muted = store('muted') === '1', ownPointer = store('pointer') === '1', stretch = store('stretch') === '1', cleaner = store('cleaner') !== '0', showStats = store('stats') === '1', panel = '', noSound = false;
 
-let state = {}, heard = 0, ws = null, pc = null, offer = 0, queued = [], monitors = [], monitor = 0, retries = 0, watchdog = 0, poll = 0;
+let state = {}, built = '', heard = 0, ws = null, pc = null, offer = 0, queued = [], monitors = [], monitor = 0, retries = 0, watchdog = 0, poll = 0;
 const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
 let enlarger = null;
 const exact = stills($('#sharp'), () => { fitVideo(); }, () => send({ t: 'sharp-ok' }), (rect) => enlarger?.redraw(rect));
@@ -103,7 +103,10 @@ function open() {
   ws = socket;
   heard = Date.now();
   let ended = '';
-  socket.onopen = () => (view === 'session' ? watch() : fromHome.ready());
+  socket.onopen = () => {
+    send({ t: 'ping' });
+    if (view === 'session') watch(); else fromHome.ready();
+  };
   socket.onmessage = async (e) => {
     retries = 0;
     heard = Date.now();
@@ -123,7 +126,11 @@ function open() {
     else if (m.t === 'clip') { const box = $(view === 'session' ? '#clip' : '#homeclip textarea'); if (box) { box.value = m.s; box.select(); navigator.clipboard?.writeText(m.s).catch(() => {}); note('RECEIVED'); } }
     else if (m.t === 'clip-done') note('SENT');
     else if (m.t === 'nosound') { noSound = true; drawBar(); }
-    else if (m.t !== 'pong') fromHome.message(m);
+    else if (m.t === 'pong') {
+      // The PC has been updated since this page was opened, so the page is fetched again.
+      if (built && m.version && m.version !== built) location.reload();
+      built = built || m.version || '';
+    } else fromHome.message(m);
   };
   socket.onclose = () => {
     if (ws !== socket) return;
