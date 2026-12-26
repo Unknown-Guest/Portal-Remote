@@ -15,5 +15,5 @@ function clean(q = {}) {
   };
 }
 // Sharp uses a different video format from the others, and sound is chosen when capture starts.
-const restarts = (a, b) => (a.preset === 'sharp') !== (b.preset === 'sharp') || a.sound !== b.sound || a.speakers !== b.speakers;
+const restarts = (a, b) => (a.preset === 'sharp') !== (b.preset === 'sharp') || a.sharpen !== b.sharpen || a.sound !== b.sound || a.speakers !== b.speakers;
 module.exports = { clean, restarts };

@@ -1,5 +1,5 @@
 // Mouse, keyboard and touch on this device, turned into messages for the PC.
-function control({ stage, video, over, typing, send, options, onPoint = () => {} }) {
+function control({ stage, video, over, also, typing, send, options, onPoint = () => {} }) {
   const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
   const view = { zoom: 1, x: 0, y: 0 };
   const latched = new Set();
@@ -80,6 +80,7 @@ function control({ stage, video, over, typing, send, options, onPoint = () => {}
     const transform = view.zoom > 1 ? `translate(${view.x}px,${view.y}px) scale(${view.zoom})` : '';
     video.style.transform = transform;
     if (over) over.style.transform = transform;
+    if (also) also.style.transform = transform;
     onState();
   }
   // Turning the phone changes the room there is; the zoom stays.

@@ -45,6 +45,8 @@ While someone is connected the app stays on the PC's taskbar with a red dot, the
 
 **Sharp when still** (under Picture, on by default) sends the parts of the screen that have stopped moving again as exact pictures, so text is as clear as on the PC. It is off for Smooth and for a lowered resolution.
 
+**Cleaner enlarging** (under Picture, on by default) redraws the picture with sharper edges when it is shown bigger than the PC's screen. It cannot add detail the PC never drew.
+
 **Stretch to fit** (under Picture) is off by default: the PC's screen is never drawn bigger than it is, which would blur it.
 
 The **Disconnect** button in the PC app logs the device out. Clicked through the remote screen with the device's own mouse, it only takes that device back to its home page; press it again to log it out.
@@ -62,6 +64,10 @@ The **Disconnect** button in the PC app logs the device out. Clicked through the
 While zoomed in, sliding two fingers moves the view. The zoom stays until you press Fit or switch screens.
 
 **Buttons** shows Left, Hold, scroll, Fit and Right on the screen of a phone or tablet. Left and Right stay down while touched; Hold keeps the left button down until pressed again.
+
+## Controller
+
+A game controller on the other device appears as **Pad: desktop** (left stick moves the pointer, A and B click) or **Pad: game** (left stick is W A S D, right stick is the mouse, triggers click). The PC receives keys and mouse, so games that need a real controller are not supported.
 
 ## Apps
 

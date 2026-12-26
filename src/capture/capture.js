@@ -3,7 +3,7 @@ let pc, sender, track, quality, n = 0, waiting = [], still = null;
 
 // Exact pictures of still parts are for reading; games, and a chosen lower resolution, do without.
 function sharpen() {
-  const wanted = quality.sharpen && quality.preset !== 'smooth' && !quality.height;
+  const wanted = exactly(quality);
   if (wanted && !still && track) still = watchStill(track, (m) => main.send({ ...m, n }));
   else if (!wanted && still) {
     still.stop();
@@ -14,7 +14,9 @@ function sharpen() {
 
 // Sharp text keeps every pixel; the others keep the frame rate up.
 // Away from home nothing is held fixed: holding the resolution on a slow line stops the picture moving.
-const keeps = (q) => (q.preset === 'smooth' ? ['motion', 'maintain-framerate'] : q.preset === 'sharp' ? ['detail', q.away ? 'balanced' : 'maintain-resolution'] : ['motion', 'balanced']);
+// With exact pictures of the still parts, the video only has to keep movement quick.
+const keeps = (q) => (q.preset === 'smooth' || exactly(q) ? ['motion', 'maintain-framerate'] : q.preset === 'sharp' ? ['detail', q.away ? 'balanced' : 'maintain-resolution'] : ['motion', 'balanced']);
+const exactly = (q) => q.sharpen && q.preset !== 'smooth' && !q.height;
 // A home internet line sends far slower than home wifi.
 const AWAY_MBPS = 12;
 const limit = (q) => (q.away ? Math.min(q.mbps, AWAY_MBPS) : q.mbps);
@@ -31,9 +33,10 @@ async function tune() {
   await sender.setParameters(params);
 }
 
-// VP9 keeps text clean; H.264 is made by the graphics card on most PCs, which is faster for games.
+// H.264 is made by the graphics card on most PCs, which is much quicker. VP9 keeps moving text cleaner,
+// and is only worth its delay when there are no exact pictures to do that.
 function prefer(transceiver) {
-  const first = quality.preset === 'sharp' ? 'video/VP9' : 'video/H264';
+  const first = quality.preset === 'sharp' && !exactly(quality) ? 'video/VP9' : 'video/H264';
   const codecs = RTCRtpReceiver.getCapabilities('video')?.codecs || [];
   try { transceiver.setCodecPreferences([...codecs.filter((c) => c.mimeType === first), ...codecs.filter((c) => c.mimeType !== first)]); } catch { /* the default order works too */ }
 }
@@ -77,7 +80,7 @@ async function start(generation, wanted) {
     sender = pc.addTrack(track, stream);
     prefer(pc.getTransceivers()[0]);
     const [sound] = stream.getAudioTracks();
-    if (sound) pc.addTrack(sound, stream);
+    if (sound) pc.addTrack(sound, new MediaStream([sound]));
     await pc.setLocalDescription(await pc.createOffer());
     main.send({ t: 'offer', sdp: pc.localDescription.sdp, n });
     sharpen();
@@ -90,6 +93,7 @@ main.on(async (m) => {
   try {
     if (m.t === 'quality') { quality = { ...m.quality, sound: quality.sound, away: quality.away }; sharpen(); await tune(); }
     else if (m.t === 'still-ok') still?.received();
+    else if (m.t === 'still-later') still?.later(m.rects);
     else if (m.t === 'answer' && pc) {
       await pc.setRemoteDescription({ type: 'answer', sdp: boost(m.sdp) });
       for (const c of waiting.splice(0)) await pc.addIceCandidate(c).catch(() => {});

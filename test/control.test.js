@@ -112,3 +112,24 @@ test('exact pictures leave room for the pointer', () => {
   assert.ok(clearOf([512, 0, 128, 128], { x: 60, y: 60 }));
   assert.ok(clearOf([0, 0, 128, 128], null));
 });
+
+test('a controller becomes keys and a mouse, and lets go of them', () => {
+  const { readPad } = require('../src/web/gamepad');
+  const pad = (pressed, axes = [0, 0, 0, 0]) => ({ buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: pressed.includes(i), value: 0 })), axes });
+  const keep = { down: new Set(), x: 0, y: 0 };
+  assert.deepStrictEqual(readPad(pad([0]), 'desktop', keep, 0.01), [{ t: 'md', b: 0 }]);
+  assert.deepStrictEqual(readPad(pad([0]), 'desktop', keep, 0.01), []);
+  assert.deepStrictEqual(readPad(pad([], [1, 0, 0, 0]), 'desktop', keep, 0.01), [{ t: 'mu', b: 0 }, { t: 'mr', dx: 14, dy: 0 }]);
+  assert.deepStrictEqual(readPad(pad([], [0, -1, 0, 0]), 'game', keep, 0.01), [{ t: 'kd', code: 'KeyW' }]);
+  assert.deepStrictEqual(readPad(pad([], [0.1, 0.1, 0, 0]), 'game', keep, 0.01), [{ t: 'ku', code: 'KeyW' }]);
+});
+
+test('parts that could not be sent are asked for again', () => {
+  const { Tiles } = require('../src/capture/still');
+  const tiles = new Tiles(300, 200);
+  tiles.update([1, 2, 3, 4, 5, 6], 0);
+  const rects = tiles.ready(400);
+  tiles.later(rects, 500);
+  assert.deepStrictEqual(tiles.ready(600), []);
+  assert.deepStrictEqual(tiles.ready(900), rects);
+});

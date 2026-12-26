@@ -13,6 +13,9 @@ const { presence } = require('../../src/core/presence');
 
 const { app, BrowserWindow, ipcMain, session, nativeImage, clipboard } = electron;
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion');
+// Test machines have no graphics card; this lets the enlarging run there.
+app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+app.commandLine.appendSwitch('use-angle', 'swiftshader');
 app.on('window-all-closed', () => {});
 
 const shots = process.argv.slice(2).find((a) => !a.startsWith('-') && !a.endsWith('main.js'));
@@ -173,6 +176,24 @@ app.whenReady().then(async () => {
     cover.destroy();
     await until('and taken back again', async () => (await corner()) !== 'red', 8000);
     console.log('exact pictures follow the screen');
+
+    // Enlarged beyond the PC's size, the picture is redrawn with sharper edges.
+    await run(viewer, `stretch=true;const s=document.querySelector("#stage");s.style.minWidth='2600px';s.style.minHeight='1600px';fitVideo()`);
+    await until('enlarged picture drawn', () => run(viewer, '!document.querySelector("#upscale").hidden && !!document.querySelector("#upscale").dataset.drawn'), 10000);
+    console.log('enlarged to', await run(viewer, 'document.querySelector("#upscale").dataset.drawn'));
+    await run(viewer, `stretch=false;document.querySelector("#stage").removeAttribute('style');fitVideo()`);
+    await until('back to the PC size', () => run(viewer, 'document.querySelector("#upscale").hidden'), 5000);
+
+    // A controller on the other device presses and lets go of the mouse button on the PC.
+    const before = log.length;
+    viewer.focus();
+    await run(viewer, 'window.pad={connected:true,mapping:"standard",buttons:[{pressed:true,value:1}],axes:[0,0,0,0]};navigator.getGamepads=()=>[window.pad];1');
+    await until('controller press', () => log.slice(before).some((l) => l[0] === 'button' && l[2] === true), 5000);
+    await shot(viewer, 'controller');
+    await run(viewer, 'window.pad.buttons=[{pressed:false,value:0}]');
+    await until('controller release', () => log.slice(before).some((l) => l[0] === 'button' && l[2] === false), 5000);
+    await run(viewer, 'navigator.getGamepads=()=>[];1');
+    console.log('controller works');
     await run(admin, 'draw(true)');
     await shot(admin, '08-pc-while-connected');
 

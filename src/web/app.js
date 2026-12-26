@@ -25,12 +25,14 @@ let mouseButtons = touch && store('buttons') !== '0';
 const PRESETS = { sharp: { height: 0, mbps: 40 }, balanced: { height: 0, mbps: 25 }, smooth: { height: 1080, mbps: 20 } };
 const quality = { preset: 'sharp', height: 0, fps: 60, mbps: 40, sound: true, speakers: true, sharpen: true };
 try { Object.assign(quality, JSON.parse(store('quality') || '{}')); } catch { /* start fresh */ }
-let muted = store('muted') === '1', ownPointer = store('pointer') === '1', stretch = store('stretch') === '1', showStats = store('stats') === '1', panel = '', noSound = false;
+let muted = store('muted') === '1', ownPointer = store('pointer') === '1', stretch = store('stretch') === '1', cleaner = store('cleaner') !== '0', showStats = store('stats') === '1', panel = '', noSound = false;
 
 let state = {}, heard = 0, ws = null, pc = null, offer = 0, queued = [], monitors = [], monitor = 0, retries = 0, watchdog = 0, poll = 0;
 const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
-const exact = stills($('#sharp'), () => { fitVideo(); }, () => send({ t: 'sharp-ok' }));
-const controls = control({ stage: $('#stage'), video: $('#video'), over: $('#sharp'), onPoint: (p) => exact.point(p), typing: $('#typing'), send, options });
+let enlarger = null;
+const exact = stills($('#sharp'), () => { fitVideo(); }, () => send({ t: 'sharp-ok' }), () => enlarger?.redraw());
+enlarger = upscale($('#upscale'), $('#video'), $('#sharp'));
+const controls = control({ stage: $('#stage'), video: $('#video'), over: $('#sharp'), also: $('#upscale'), onPoint: (p) => exact.point(p), typing: $('#typing'), send, options });
 
 // --- signing in ---
 let view = 'form';
@@ -214,10 +216,12 @@ async function answer(m) {
   const peer = new RTCPeerConnection();
   pc = peer;
   peer.onicecandidate = (e) => { if (e.candidate) send({ t: 'ice', candidate: e.candidate.toJSON(), n: m.n }); };
+  const inbound = new MediaStream();
   peer.ontrack = (e) => {
     // No buffering: the newest picture matters more than a perfectly even one.
     if (e.track.kind === 'video') try { e.receiver.jitterBufferTarget = 0; } catch { /* not supported */ }
-    $('#video').srcObject = e.streams[0];
+    inbound.addTrack(e.track);
+    $('#video').srcObject = inbound;
     play();
   };
   await peer.setRemoteDescription({ type: 'offer', sdp: m.sdp });
@@ -243,6 +247,7 @@ function play() {
     drawBar();
   });
 }
+$('#video').addEventListener('playing', () => fitVideo());
 $('#video').onplaying = () => {
   $('#status').textContent = '';
   retries = 0;
@@ -256,6 +261,7 @@ function closeScreen() {
   pc?.close();
   pc = null;
   $('#video').srcObject = null;
+  enlarger.wanted(false);
   exact.reset();
   $('#keys').hidden = true;
   panel = '';
@@ -266,6 +272,10 @@ function closeScreen() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   controls.release();
 }
+// --- a game controller ---
+let padMode = store('pad') === 'game' ? 'game' : 'desktop', padFound = false;
+const pads = gamepad({ send, mode: () => padMode, active: () => view === 'session' && !document.hidden && document.hasFocus(), found: (yes) => { padFound = yes; drawBar(); } });
+
 // --- the bar ---
 function item(name, label, onclick, props = {}) {
   return el('button', { type: 'button', ...props, onclick, onmousedown: (e) => e.preventDefault() }, icon(name), el('span', { textContent: label }));
@@ -289,6 +299,7 @@ function drawBar() {
         drawBar();
       }, { className: options.game ? 'on' : '' }),
     touch && item('mouse', 'Buttons', () => { mouseButtons = !mouseButtons; store('buttons', mouseButtons ? '1' : '0'); drawMouse(); drawBar(); }, { className: mouseButtons ? 'on' : '' }),
+    padFound && item('game', padMode === 'game' ? 'Pad: game' : 'Pad: desktop', () => { pads.release(); padMode = padMode === 'game' ? 'desktop' : 'game'; store('pad', padMode); drawBar(); }),
     item('keyboard', 'Keyboard', () => { const t = $('#typing'); if (document.activeElement === t) t.blur(); else t.focus(); }),
     item('keys', 'Keys', () => { $('#keys').hidden = !$('#keys').hidden; drawBar(); }, { className: $('#keys').hidden ? '' : 'on' }),
     item('apps', 'Apps', () => { panel = panel === 'apps' ? '' : 'apps'; clearTimeout(tuck); if (panel) send({ t: 'apps' }); drawPanel(); drawBar(); }, { className: panel === 'apps' ? 'on' : '' }),
@@ -339,10 +350,14 @@ function fitVideo() {
   const sharp = $('#sharp');
   const width = Math.max(video.videoWidth, sharp.width), height = width === sharp.width ? sharp.height : video.videoHeight;
   const unstretched = !stretch && !touch && width;
-  for (const node of [video, sharp]) {
+  for (const node of [video, sharp, $('#upscale')]) {
     node.style.maxWidth = unstretched ? `${width / devicePixelRatio}px` : '';
     node.style.maxHeight = unstretched ? `${height / devicePixelRatio}px` : '';
   }
+  // Only when it is really being enlarged, and somebody has not turned it off.
+  const stage = $('#stage');
+  const times = video.videoWidth && !unstretched ? Math.min(stage.clientWidth / width, stage.clientHeight / height) * devicePixelRatio : 1;
+  enlarger?.wanted(cleaner && times > 1.08);
 }
 $('#video').addEventListener('resize', fitVideo);
 window.addEventListener('resize', fitVideo);
@@ -360,6 +375,7 @@ function picture() {
     flip('Sound', quality.sound, (sound) => change({ sound })),
     flip('PC speakers', quality.speakers, (speakers) => change({ speakers })),
     !touch && flip('Stretch to fit', stretch, (on) => { stretch = on; store('stretch', on ? '1' : '0'); fitVideo(); }),
+    !touch && flip('Cleaner enlarging', cleaner, (on) => { cleaner = on; store('cleaner', on ? '1' : '0'); fitVideo(); }),
     !touch && flip('Second pointer', ownPointer, (on) => { ownPointer = on; store('pointer', on ? '1' : '0'); pointer(); }),
     flip('Stats', showStats, (on) => { showStats = on; store('stats', on ? '1' : '0'); $('#stats').hidden = !on; }),
   ].filter(Boolean);

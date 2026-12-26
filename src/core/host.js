@@ -175,6 +175,7 @@ class Host extends EventEmitter {
       return this.toCapture(m.t === 'answer' ? { t: 'answer', sdp: String(m.sdp) } : { t: 'ice', candidate: m.candidate });
     }
     if (m.t === 'sharp-ok') return this.toCapture({ t: 'still-ok' });
+    this.typedAt = Date.now();
     if (m.t === 'md' && this.watching) this.clickedAt = Date.now();
     return this.input.handle(m);
   }
@@ -289,6 +290,9 @@ class Host extends EventEmitter {
   async sharpen({ width, height, rects }) {
     const n = this.generation;
     let tiles = [];
+    // Cutting the pictures takes a moment of the same process that moves the mouse, so it waits its turn.
+    const busy = () => Date.now() - this.typedAt < 400;
+    if (busy()) return this.toCapture({ t: 'still-later', rects });
     try {
       const sources = await this.electron.desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width, height } });
       const display = this.displays()[this.monitor];
@@ -301,7 +305,11 @@ class Host extends EventEmitter {
         const b = display.bounds;
         const pointer = at.x >= b.x && at.y >= b.y && at.x < b.x + b.width && at.y < b.y + b.height
           ? { x: ((at.x - b.x) / b.width) * width, y: ((at.y - b.y) / b.height) * height } : null;
-        tiles = cut(image, rects, pointer);
+        for (const rect of rects) {
+          tiles.push(...cut(image, [rect], pointer));
+          // Lets anything typed or clicked in the meantime go first.
+          await new Promise((resolve) => setImmediate(resolve));
+        }
       }
     } catch { /* the video alone carries on */ }
     if (n !== this.generation) return;

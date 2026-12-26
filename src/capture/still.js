@@ -57,6 +57,15 @@ class Tiles {
     });
     return this.rects(gone);
   }
+  // Parts that could not be sent after all are asked for again later.
+  later(rects, now) {
+    for (const [x, y, w] of rects) {
+      for (let i = 0; i < Math.ceil(w / TILE); i++) {
+        const tile = this.all[(y / TILE) * this.across + x / TILE + i];
+        if (tile) Object.assign(tile, { sent: false, since: now });
+      }
+    }
+  }
   // The parts that have held still long enough and have not been sent.
   ready(now) {
     const picked = [];
@@ -75,6 +84,8 @@ function watchStill(track, say) {
   const reader = new MediaStreamTrackProcessor({ track: copy }).readable.getReader();
   let tiles = null, latest = null, busy = false, stopped = false, compared = 0, waiting = 0;
   const bytes = { buffer: null };
+  // While much of the screen is moving there is nothing to send, so it is looked at less often.
+  let pace = 50;
 
   async function compare() {
     if (busy || !latest) return;
@@ -97,6 +108,8 @@ function watchStill(track, say) {
         }
         const marks = tiles.all.map((_, i) => mark(words, view, planes, layout, (i % tiles.across) * TILE, Math.floor(i / tiles.across) * TILE, width, height));
         const gone = tiles.update(marks, performance.now());
+        const moving = tiles.all.filter((t) => performance.now() - t.since < WAIT).length;
+        pace = moving > tiles.all.length / 3 ? 200 : 50;
         if (gone.length) say({ t: 'still-gone', width, height, rects: gone });
       }
     } catch { /* a frame that cannot be read is skipped */ }
@@ -109,11 +122,11 @@ function watchStill(track, say) {
       if (done || stopped) { value?.close(); break; }
       latest?.close();
       latest = value;
-      if (performance.now() - compared >= 50) compare();
+      if (performance.now() - compared >= pace) compare();
     }
   })();
   const timer = setInterval(async () => {
-    await compare();
+    if (performance.now() - compared >= pace) await compare();
     // One batch at a time, so pictures never pile up on a slow line.
     if (!tiles || busy || performance.now() < waiting) return;
     const rects = tiles.ready(performance.now());
@@ -124,6 +137,7 @@ function watchStill(track, say) {
 
   return {
     received() { waiting = 0; },
+    later(rects) { tiles?.later(rects, performance.now()); waiting = 0; },
     stop() {
       stopped = true;
       clearInterval(timer);
