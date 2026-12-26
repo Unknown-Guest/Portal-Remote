@@ -1,0 +1,105 @@
+// Run on a Windows test machine, as an administrator: installs the lock screen add-on, connects to it the way
+// the app does, and reports what it can see. Saves the pictures it gets to the folder given.
+const { execFileSync } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const assert = require('assert');
+
+const out = process.argv[2] || 'unlock-screens';
+const exe = path.resolve(process.argv[3] || 'dist-unlock/PortalRemoteUnlock.exe');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const run = (file, args) => execFileSync(file, args, { encoding: 'utf8' });
+const ps = (command) => run('powershell', ['-NoProfile', '-Command', command]).trim();
+
+function code(secret) {
+  let bits = '';
+  for (const c of secret) bits += 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0');
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const h = crypto.createHmac('sha1', key).update(counter).digest();
+  const at = h[19] & 15;
+  return String((h.readUInt32BE(at) & 0x7fffffff) % 1e6).padStart(6, '0');
+}
+
+(async () => {
+  fs.mkdirSync(out, { recursive: true });
+  console.log(ps('"this session " + (Get-Process -Id $PID).SessionId; "user " + [Security.Principal.WindowsIdentity]::GetCurrent().Name; quser 2>&1 | Out-String'));
+  const sid = ps('[Security.Principal.WindowsIdentity]::GetCurrent().User.Value');
+  const installed = 'C:\\Program Files\\Portal Remote Unlock';
+  // It is a windowed program, so its output is read through a pipe by name.
+  const secret = run(exe, ['--install-quiet', sid]).trim();
+  assert.match(secret, /^[A-Z2-7]{32}$/, 'no key was made');
+  const rights = run('icacls', [`${installed}\\settings`]);
+  console.log(rights.trim());
+  assert.ok(!/Users:|Everyone|Authenticated/.test(rights), 'ordinary users can read the key');
+  console.log(run('sc', ['qc', 'PortalRemoteUnlock']).trim());
+
+  const socket = net.connect('\\\\.\\pipe\\PortalRemoteUnlock');
+  await new Promise((resolve, reject) => { socket.once('connect', resolve); socket.once('error', reject); });
+  const got = [];
+  let rest = '', frames = 0;
+  socket.setEncoding('utf8');
+  socket.on('data', (text) => {
+    rest += text;
+    const lines = rest.split('\n');
+    rest = lines.pop();
+    for (const line of lines) {
+      const m = JSON.parse(line);
+      got.push(m);
+      if (m.t === 'frame') frames++;
+      else console.log('<', line);
+    }
+  });
+  const send = (m) => socket.write(JSON.stringify(m) + '\n');
+  const last = (t) => got.filter((m) => m.t === t).pop();
+  const picture = (name) => { const f = last('frame'); if (f) fs.writeFileSync(path.join(out, `${name}.jpg`), Buffer.from(f.jpg, 'base64')); };
+
+  send({ t: 'status' });
+  await sleep(6000);
+  send({ t: 'status' });
+  await sleep(500);
+  const state = last('state');
+  assert.ok(state, 'no answer from the service');
+  if (!state.secure) {
+    console.log('NOTE: this machine is not showing a lock or sign-in screen');
+    send({ t: 'unlock', code: code(secret), name: 'Test' });
+    await sleep(1000);
+    assert.strictEqual(last('denied')?.reason, 'not-locked', 'it allowed control of an ordinary desktop');
+  } else {
+    send({ t: 'unlock', code: '000000', name: 'Test' });
+    await sleep(1000);
+    assert.strictEqual(last('denied')?.reason, 'code', 'a wrong code was not refused');
+    assert.strictEqual(frames, 0, 'pictures were sent without a code');
+    send({ t: 'unlock', code: code(secret), name: 'Test phone' });
+    await sleep(5000);
+    assert.ok(frames > 0, 'no picture of the screen');
+    picture('1-sign-in-screen');
+    console.log(`picture: ${last('frame').w}x${last('frame').h}`);
+    send({ t: 'key', scan: 0x39, down: true });
+    send({ t: 'key', scan: 0x39, down: false });
+    await sleep(3000);
+    picture('2-after-space');
+    send({ t: 'text', s: 'hello' });
+    await sleep(2000);
+    picture('3-after-typing');
+    send({ t: 'end' });
+    await sleep(1000);
+    assert.strictEqual(last('ended')?.reason, 'ended');
+    const before = frames;
+    await sleep(2000);
+    assert.strictEqual(frames, before, 'pictures carried on after it ended');
+  }
+  socket.destroy();
+  await sleep(1000);
+  console.log(fs.readFileSync(`${installed}\\log.txt`, 'utf8'));
+  run(exe, ['--remove-quiet']);
+  assert.ok(!fs.existsSync(installed), 'not removed');
+  console.log('unlock add-on works');
+})().catch((err) => {
+  console.error(err);
+  try { console.error(fs.readFileSync('C:\\Program Files\\Portal Remote Unlock\\log.txt', 'utf8')); } catch { /* none */ }
+  process.exit(1);
+});
