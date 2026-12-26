@@ -10,8 +10,6 @@ If Windows shows "Windows protected your PC", choose **More info**, then **Run a
 
 ## First time
 
-The app's **Guide** page walks through connecting a device, using it away from home and setting up the lock screen add-on.
-
 1. Set a password (12 characters or more).
 2. Scan the code with an authenticator app and type the number it shows.
 3. On the other device, open the **Home** address. The browser warns once, because the certificate is made on your PC: choose **Advanced**, then continue. The fingerprint in the browser should match the one in the app.
@@ -75,11 +73,10 @@ An optional add-on, **PortalRemoteUnlock.exe**, lets a signed-in device see and 
 
 ### Set it up, at the PC
 
-1. In Portal Remote, with no device connected, open **Settings** and press **Add** next to **Lock screen**. This downloads `PortalRemoteUnlock.exe`.
-2. Open it straight away and approve the administrator prompt. If Windows shows "Windows protected your PC", choose **More info**, then **Run anyway**.
-3. Press **Install**.
-4. In your authenticator app, add a new entry by typing in the setup key (usually **Enter a setup key**, time based).
-5. Type the code the new entry shows and press **Confirm**.
+1. In Portal Remote, with no device connected, press **Set up** under **Lock screen**. The app downloads the add-on and opens it.
+2. Approve the administrator prompt, then press **Install**.
+3. Scan the QR code with your authenticator app.
+4. Type the 6 digits it shows and press **Confirm**.
 
 ### Use it
 

@@ -93,3 +93,17 @@ test('the lock screen add-on gets only input, with keys as scan codes', () => {
   assert.deepStrictEqual(translate({ t: 'text', s: 'a\n' }), [{ t: 'text', s: 'a' }, { t: 'key', scan: 0x1c, down: true }, { t: 'key', scan: 0x1c, down: false }]);
   assert.deepStrictEqual(translate({ t: 'unlock', code: '123456' }), []);
 });
+
+test('the add-on download is only kept when it matches its fingerprint', async () => {
+  const fs = require('fs');
+  const { download } = require('../src/core/addon');
+  const body = Buffer.from('MZ pretend program');
+  const digest = `sha256:${require('crypto').createHash('sha256').update(body).digest('hex')}`;
+  const get = (listed) => async (url) => (url.startsWith('https://api.')
+    ? { ok: true, status: 200, json: async () => ({ assets: [{ name: 'PortalRemoteUnlock.exe', digest: listed, browser_download_url: 'https://x/f' }] }) }
+    : { ok: true, arrayBuffer: async () => body });
+  const file = await download('1.0.0', { get: get(digest) });
+  assert.deepStrictEqual(fs.readFileSync(file), body);
+  fs.rmSync(require('path').dirname(file), { recursive: true });
+  await assert.rejects(download('1.0.0', { get: get(`sha256:${'0'.repeat(64)}`) }), /damaged/);
+});

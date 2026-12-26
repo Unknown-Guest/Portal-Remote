@@ -52,9 +52,3 @@ input.short{width:120px}
 .box .row>button{flex:1}
 #toast{position:fixed;z-index:6;right:16px;bottom:16px;max-width:420px;background:#1a0000;border:1px solid var(--red);padding:10px 14px;min-height:0;text-align:left}
 @media (max-width:760px){#rail{width:66px;padding:14px 8px}.brand,#sub{display:none}#nav button{justify-content:center}#nav button span{display:none}.hero{flex-direction:column;gap:18px;padding:18px}.hero .grow{width:100%}}
-
-.step{gap:14px}
-.step .num{flex-shrink:0;width:26px;height:26px;display:flex;align-items:center;justify-content:center;border:1px solid var(--white);font-size:12px;font-weight:bold}
-.step.done .num{background:var(--white);color:#000;box-shadow:0 0 8px var(--white)}
-.step .num .ic{width:16px;height:16px}
-.step .value{margin-top:6px;font-size:12px}

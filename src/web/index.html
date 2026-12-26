@@ -79,16 +79,19 @@
   <div id="lock" hidden>
     <h2 id="locktitle">Locked</h2>
     <form id="lockform" autocomplete="off">
+      <label for="lockcode">Code from <b>Portal Unlock</b> in your authenticator</label>
       <input id="lockcode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="CODE" aria-label="Lock screen code" required>
       <button id="lockgo">Unlock</button>
     </form>
     <span id="lockerror" class="error"></span>
+    <span id="lockmissing">To unlock from here, set up Lock screen in Portal Remote on the PC</span>
   </div>
   <div id="top">
     <nav id="bar"></nav>
     <section id="panel" hidden></section>
     <button id="handle" aria-label="Menu"></button>
   </div>
+  <div id="lockhelp" hidden><span></span><button id="lockkeys" type="button">Keyboard</button></div>
   <div id="mouse" hidden></div>
   <div id="keys" hidden></div>
   <textarea id="typing" aria-label="Type on the PC" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>

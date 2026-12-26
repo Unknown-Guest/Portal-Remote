@@ -99,6 +99,119 @@ namespace PortalRemoteUnlock
         }
     }
 
+    // --- a QR code, for an authenticator app's camera ----------------------------------------------------------
+    // One size only (33 by 33, the lowest error correction), which holds 78 characters.
+    static class Qr
+    {
+        const int Size = 33, Data = 80, Check = 20;
+
+        public static bool[,] Make(string text)
+        {
+            var bytes = Encoding.ASCII.GetBytes(text);
+            if (bytes.Length > Data - 2) throw new ArgumentException("Too long for the code");
+            var bits = new List<int>();
+            Add(bits, 4, 4);
+            Add(bits, bytes.Length, 8);
+            foreach (byte b in bytes) Add(bits, b, 8);
+            Add(bits, 0, Math.Min(4, Data * 8 - bits.Count));
+            while (bits.Count % 8 != 0) bits.Add(0);
+            for (int pad = 0xec; bits.Count < Data * 8; pad ^= 0xec ^ 0x11) Add(bits, pad, 8);
+            var words = new byte[Data + Check];
+            for (int i = 0; i < bits.Count; i++) words[i / 8] |= (byte)(bits[i] << (7 - i % 8));
+            Correct(words);
+
+            var dark = new bool[Size, Size];
+            var taken = new bool[Size, Size];
+            Action<int, int, bool> set = (row, column, on) => { dark[row, column] = on; taken[row, column] = true; };
+            foreach (var corner in new[] { new Point(0, 0), new Point(Size - 7, 0), new Point(0, Size - 7) })
+                for (int r = -1; r <= 7; r++)
+                    for (int c = -1; c <= 7; c++)
+                    {
+                        int row = corner.Y + r, column = corner.X + c;
+                        if (row < 0 || column < 0 || row >= Size || column >= Size) continue;
+                        int ring = Math.Max(Math.Abs(r - 3), Math.Abs(c - 3));
+                        set(row, column, ring != 2 && ring != 4);
+                    }
+            for (int i = 8; i < Size - 8; i++) { set(6, i, i % 2 == 0); set(i, 6, i % 2 == 0); }
+            for (int r = -2; r <= 2; r++)
+                for (int c = -2; c <= 2; c++) set(26 + r, 26 + c, Math.Max(Math.Abs(r), Math.Abs(c)) != 1);
+            // Which error correction and pattern were used, written twice beside the corner squares.
+            int format = Format(1, 0);
+            for (int i = 0; i < 15; i++)
+            {
+                bool on = ((format >> i) & 1) != 0;
+                if (i < 6) set(i, 8, on); else if (i < 8) set(i + 1, 8, on); else set(Size - 15 + i, 8, on);
+                if (i < 8) set(8, Size - 1 - i, on); else if (i == 8) set(8, 7, on); else set(8, 14 - i, on);
+            }
+            set(Size - 8, 8, true);
+            // The words run up and down the square in pairs of columns, from the right.
+            int at = 0, step = -1, y = Size - 1;
+            for (int right = Size - 1; right > 0; right -= 2)
+            {
+                if (right == 6) right--;
+                while (true)
+                {
+                    for (int column = right; column > right - 2; column--)
+                    {
+                        if (taken[y, column]) continue;
+                        bool on = at < words.Length * 8 && ((words[at / 8] >> (7 - at % 8)) & 1) != 0;
+                        at++;
+                        dark[y, column] = on ^ ((y + column) % 2 == 0);
+                    }
+                    y += step;
+                    if (y < 0 || y >= Size) { y -= step; step = -step; break; }
+                }
+            }
+            return dark;
+        }
+
+        static void Add(List<int> bits, int value, int count)
+        {
+            for (int i = count - 1; i >= 0; i--) bits.Add((value >> i) & 1);
+        }
+        static int Format(int level, int mask)
+        {
+            int data = (level << 3) | mask, rest = data << 10;
+            for (int i = 14; i >= 10; i--) if ((rest & (1 << i)) != 0) rest ^= 0x537 << (i - 10);
+            return ((data << 10) | rest) ^ 0x5412;
+        }
+        // Reed-Solomon: the check words that let a reader repair a poor picture.
+        static int Times(int a, int b)
+        {
+            int product = 0;
+            for (int i = 7; i >= 0; i--)
+            {
+                product = (product << 1) ^ ((product >> 7) * 0x11d);
+                if (((b >> i) & 1) != 0) product ^= a;
+            }
+            return product & 0xff;
+        }
+        static void Correct(byte[] words)
+        {
+            var generator = new int[Check];
+            generator[Check - 1] = 1;
+            int root = 1;
+            for (int i = 0; i < Check; i++)
+            {
+                for (int j = 0; j < Check; j++)
+                {
+                    generator[j] = Times(generator[j], root);
+                    if (j + 1 < Check) generator[j] ^= generator[j + 1];
+                }
+                root = Times(root, 2);
+            }
+            var rest = new int[Check];
+            for (int i = 0; i < Data; i++)
+            {
+                int factor = words[i] ^ rest[0];
+                for (int j = 0; j < Check - 1; j++) rest[j] = rest[j + 1];
+                rest[Check - 1] = 0;
+                for (int j = 0; j < Check; j++) rest[j] ^= Times(generator[j], factor);
+            }
+            for (int i = 0; i < Check; i++) words[Data + i] = (byte)rest[i];
+        }
+    }
+
     // --- settings, readable by administrators and Windows only -------------------------------------------------
     static class Store
     {
@@ -1024,6 +1137,39 @@ namespace PortalRemoteUnlock
             }
         }
 
+        // Set from the moment a key is made until a code from it has been typed back.
+        static string Waiting { get { return Path.Combine(Store.Folder, "unconfirmed"); } }
+        public static bool Finished { get { return !File.Exists(Waiting); } }
+        public static void Finish() { File.Delete(Waiting); }
+
+        // Whether this copy of the program is a different one from the installed one.
+        public static bool Newer
+        {
+            get
+            {
+                if (string.Equals(Application.ExecutablePath, Store.Program, StringComparison.OrdinalIgnoreCase)) return false;
+                using (var hash = SHA256.Create())
+                    return Convert.ToBase64String(hash.ComputeHash(File.ReadAllBytes(Application.ExecutablePath))) != Convert.ToBase64String(hash.ComputeHash(File.ReadAllBytes(Store.Program)));
+            }
+        }
+
+        // Puts this copy in place of the installed one, keeping the key.
+        public static void Update()
+        {
+            StopService();
+            File.Copy(Application.ExecutablePath, Store.Program, true);
+            Start();
+        }
+
+        static void Start()
+        {
+            using (var service = new ServiceController(Store.Name))
+            {
+                service.Start();
+                service.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(20));
+            }
+        }
+
         public static string Install(string account)
         {
             StopService();
@@ -1031,14 +1177,11 @@ namespace PortalRemoteUnlock
             if (!string.Equals(Application.ExecutablePath, Store.Program, StringComparison.OrdinalIgnoreCase)) File.Copy(Application.ExecutablePath, Store.Program, true);
             var secret = Totp.NewSecret();
             Store.Save(account, secret);
+            File.WriteAllText(Waiting, "");
             Run("sc.exe", "create " + Store.Name + " binPath= \"\\\"" + Store.Program + "\\\" --service\" start= auto obj= LocalSystem DisplayName= \"Portal Remote Unlock\"");
             Run("sc.exe", "config " + Store.Name + " binPath= \"\\\"" + Store.Program + "\\\" --service\" start= auto obj= LocalSystem");
             Run("sc.exe", "failure " + Store.Name + " reset= 3600 actions= restart/5000/restart/30000//");
-            using (var service = new ServiceController(Store.Name))
-            {
-                service.Start();
-                service.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(20));
-            }
+            Start();
             return secret;
         }
 
@@ -1081,6 +1224,36 @@ namespace PortalRemoteUnlock
             form.Controls.Add(label);
             return label;
         }
+        public static void Step(Form form, int number, int y)
+        {
+            Line(form, "STEP " + number + " OF 3", y, 8, Color.Gray).Height = 20;
+        }
+        public static void Heading(Form form, string text, int y) { Line(form, text, y, 13, Color.White); }
+        public static Label Text(Form form, string text, int y, int height)
+        {
+            var label = new Label { Text = text, Bounds = new Rectangle(32, y, 396, height), TextAlign = ContentAlignment.TopCenter, ForeColor = Color.Silver, Font = new Font("Arial", 10), UseMnemonic = false };
+            form.Controls.Add(label);
+            return label;
+        }
+        // For the build's own check of these windows: saves a picture of the window, then closes it.
+        public static void PictureAndClose(Form form, string file)
+        {
+            var timer = new System.Windows.Forms.Timer { Interval = 2500 };
+            timer.Tick += (s, e) =>
+            {
+                timer.Stop();
+                try
+                {
+                    using (var picture = new Bitmap(form.Width, form.Height))
+                    {
+                        using (var drawing = Graphics.FromImage(picture)) drawing.CopyFromScreen(form.Location, Point.Empty, form.Size);
+                        picture.Save(file, ImageFormat.Png);
+                    }
+                }
+                finally { form.Close(); }
+            };
+            form.Shown += (s, e) => timer.Start();
+        }
         public static Button Press(Form form, string text, Rectangle bounds, Color colour, Action action)
         {
             var button = new Button { Text = text, Bounds = bounds, FlatStyle = FlatStyle.Flat, ForeColor = colour, BackColor = Color.Black };
@@ -1095,11 +1268,12 @@ namespace PortalRemoteUnlock
         }
     }
 
-    // The setup key, shown on a screen only administrators can open. Ordinary programs, Portal Remote among
-    // them, can neither picture it nor read it from there.
+    // Step 2 and 3, on a screen only administrators can open. Ordinary programs, Portal Remote among them,
+    // can neither picture the key there nor read it.
     static class KeyScreen
     {
-        public static void Show(string secret, string pictureTo)
+        // Whether a code from the new key was typed back.
+        public static bool Show(string secret, string pictureTo)
         {
             var security = new Native.SECURITY_ATTRIBUTES();
             security.length = Marshal.SizeOf(typeof(Native.SECURITY_ATTRIBUTES));
@@ -1109,12 +1283,13 @@ namespace PortalRemoteUnlock
             var desktop = Native.CreateDesktop("PortalRemoteUnlock-" + Guid.NewGuid().ToString("N"), IntPtr.Zero, IntPtr.Zero, 0, Native.DesktopAccess, ref security);
             if (desktop == IntPtr.Zero) throw new Win32Exception();
             Exception failed = null;
+            bool confirmed = false;
             var thread = new Thread(() =>
             {
                 try
                 {
                     if (!Native.SetThreadDesktop(desktop)) throw new Win32Exception();
-                    using (var form = Make(secret, pictureTo))
+                    using (var form = Make(secret, pictureTo, () => confirmed = true))
                     {
                         if (!Native.SwitchDesktop(desktop)) throw new Win32Exception();
                         Application.Run(form);
@@ -1129,47 +1304,48 @@ namespace PortalRemoteUnlock
             Native.CloseDesktop(desktop);
             Native.CloseDesktop(before);
             if (failed != null) throw failed;
+            return confirmed;
         }
 
-        static Form Make(string secret, string pictureTo)
+        static Form Make(string secret, string pictureTo, Action confirmed)
         {
             var form = new Form();
-            Look.Dress(form, 330);
+            Look.Dress(form, 640);
             form.TopMost = true;
-            Look.Line(form, "S E T U P   K E Y", 18, 11, Color.White);
-            // A label, which cannot be selected or copied.
-            var groups = System.Text.RegularExpressions.Regex.Replace(secret, "(.{4})", "$1 ").Trim();
-            var key = Look.Line(form, groups.Substring(0, 19) + "\n" + groups.Substring(20), 62, 16, Color.White);
-            key.Font = new Font("Consolas", 16);
-            key.Height = 66;
-            Look.Line(form, "CODE", 140, 8, Color.Gray);
-            var code = new TextBox { MaxLength = 6, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.Black, ForeColor = Color.White, Font = new Font("Consolas", 16), TextAlign = HorizontalAlignment.Center, Bounds = new Rectangle(150, 176, 160, 34) };
-            form.Controls.Add(code);
-            var result = Look.Line(form, "", 282, 9, Look.Red);
-            form.AcceptButton = Look.Press(form, "CONFIRM", new Rectangle(70, 228, 150, 40), Color.White, () =>
+            Look.Step(form, 2, 14);
+            Look.Heading(form, "Scan with your authenticator app", 40);
+            Look.Text(form, "On your phone, open the authenticator app you use, press +, then Scan a QR code.", 72, 40);
+            var modules = Qr.Make("otpauth://totp/Portal%20Unlock?secret=" + secret);
+            var picture = new Bitmap(246, 246);
+            using (var drawing = Graphics.FromImage(picture))
             {
-                if (Totp.Match(secret, code.Text.Trim(), -1) < 0) { result.Text = "WRONG CODE"; return; }
+                drawing.Clear(Color.White);
+                for (int r = 0; r < 33; r++)
+                    for (int c = 0; c < 33; c++)
+                        if (modules[r, c]) drawing.FillRectangle(Brushes.Black, 24 + c * 6, 24 + r * 6, 6, 6);
+            }
+            form.Controls.Add(new PictureBox { Image = picture, Bounds = new Rectangle(107, 122, 246, 246), SizeMode = PictureBoxSizeMode.StretchImage });
+            // For an app without a camera. A label, which cannot be selected or copied.
+            var groups = System.Text.RegularExpressions.Regex.Replace(secret, "(.{4})", "$1 ").Trim();
+            Look.Text(form, "Can't scan? Choose Enter a setup key and type:", 378, 20);
+            var key = Look.Text(form, groups, 400, 24);
+            key.Font = new Font("Consolas", 11);
+            key.ForeColor = Color.White;
+            Look.Step(form, 3, 440);
+            Look.Heading(form, "Type the 6 digits it shows", 466);
+            var code = new TextBox { MaxLength = 6, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.Black, ForeColor = Color.White, Font = new Font("Consolas", 18), TextAlign = HorizontalAlignment.Center, Bounds = new Rectangle(150, 504, 160, 36) };
+            form.Controls.Add(code);
+            var result = Look.Text(form, "", 546, 20);
+            result.ForeColor = Look.Red;
+            form.AcceptButton = Look.Press(form, "CONFIRM", new Rectangle(70, 578, 150, 42), Color.White, () =>
+            {
+                if (Totp.Match(secret, code.Text.Trim(), -1) < 0) { result.Text = "That code is not right. Type the newest one."; return; }
+                confirmed();
                 form.Close();
             });
-            Look.Press(form, "CLOSE", new Rectangle(240, 228, 150, 40), Color.Gray, form.Close);
-            if (pictureTo != null)
-            {
-                var timer = new System.Windows.Forms.Timer { Interval = 2500 };
-                timer.Tick += (s, e) =>
-                {
-                    timer.Stop();
-                    try
-                    {
-                        using (var picture = new Bitmap(form.Width, form.Height))
-                        {
-                            using (var drawing = Graphics.FromImage(picture)) drawing.CopyFromScreen(form.Location, Point.Empty, form.Size);
-                            picture.Save(pictureTo, ImageFormat.Png);
-                        }
-                    }
-                    finally { form.Close(); }
-                };
-                form.Shown += (s, e) => timer.Start();
-            }
+            Look.Press(form, "CANCEL", new Rectangle(240, 578, 150, 42), Color.Gray, form.Close);
+            form.Shown += (s, e) => code.Focus();
+            if (pictureTo != null) Look.PictureAndClose(form, pictureTo);
             return form;
         }
     }
@@ -1178,31 +1354,85 @@ namespace PortalRemoteUnlock
     {
         public SetupWindow()
         {
-            Look.Dress(this, 260);
-            Draw();
+            Look.Dress(this, 480);
+            if (!Setup.Installed) Welcome();
+            else if (Setup.Newer) Older();
+            else if (!Setup.Finished) Unfinished();
+            else Done();
+        }
+
+        void Page()
+        {
+            Controls.Clear();
+            Look.Line(this, "P O R T A L   R E M O T E   U N L O C K", 14, 10, Color.Gray);
+        }
+
+        public void Welcome()
+        {
+            Page();
+            Look.Step(this, 1, 70);
+            Look.Heading(this, "Control the lock screen from your phone", 100);
+            Look.Text(this, "Adds a Windows service so Portal Remote can see and use the lock screen and admin pop-ups. Takes about a minute. Have your phone ready.", 150, 80);
+            AcceptButton = Look.Press(this, "INSTALL", new Rectangle(130, 300, 200, 48), Color.White, NewKey);
         }
 
         void NewKey()
         {
-            KeyScreen.Show(Setup.Install(Setup.SessionAccount()), null);
-            Draw();
+            UseWaitCursor = true;
+            var secret = Setup.Install(Setup.SessionAccount());
+            UseWaitCursor = false;
+            if (KeyScreen.Show(secret, null)) { Setup.Finish(); Done(); }
+            else Unfinished();
         }
 
-        void Draw()
+        public void Unfinished()
         {
-            Controls.Clear();
-            Look.Line(this, "P O R T A L   R E M O T E   U N L O C K", 16, 11, Color.White);
-            if (Setup.Installed)
+            Page();
+            Look.Step(this, 2, 70);
+            Look.Heading(this, "Not finished yet", 100);
+            Look.Text(this, "Your authenticator app still needs to be added.", 150, 40);
+            AcceptButton = Look.Press(this, "SHOW QR CODE", new Rectangle(130, 300, 200, 48), Color.White, NewKey);
+            Look.Press(this, "REMOVE", new Rectangle(160, 364, 140, 36), Look.Red, Remove);
+        }
+
+        void Older()
+        {
+            Page();
+            Look.Heading(this, "Update", 100);
+            Look.Text(this, "A different version is installed. Your authenticator entry stays the same.", 150, 60);
+            AcceptButton = Look.Press(this, "UPDATE", new Rectangle(130, 300, 200, 48), Color.White, () =>
             {
-                Look.Line(this, "ON", 90, 20, Color.White).Height = 40;
-                Look.Press(this, "NEW KEY", new Rectangle(70, 170, 150, 40), Color.White, NewKey);
-                Look.Press(this, "REMOVE", new Rectangle(240, 170, 150, 40), Look.Red, () => { Setup.Remove(); Close(); });
-            }
-            else
+                Setup.Update();
+                if (Setup.Finished) Done(); else Unfinished();
+            });
+        }
+
+        public void Done()
+        {
+            Page();
+            Look.Heading(this, "Ready", 56);
+            Look.Text(this, "How to use it", 96, 22).ForeColor = Color.White;
+            string[] steps =
             {
-                Look.Line(this, "OFF", 90, 20, Color.Gray).Height = 40;
-                Look.Press(this, "INSTALL", new Rectangle(150, 170, 160, 40), Color.White, NewKey);
+                "Lock this PC (Windows key + L), or open something that asks for admin approval.",
+                "On your phone, open Portal Remote and press Control screen.",
+                "Type the code from Portal Unlock in your authenticator, then press Unlock.",
+                "Tap the picture, press Keyboard, and type your Windows password or PIN."
+            };
+            for (int i = 0; i < steps.Length; i++)
+            {
+                Controls.Add(new Label { Text = (i + 1).ToString(), Bounds = new Rectangle(32, 134 + i * 56, 26, 26), TextAlign = ContentAlignment.MiddleCenter, BackColor = Color.White, ForeColor = Color.Black });
+                Controls.Add(new Label { Text = steps[i], Bounds = new Rectangle(72, 134 + i * 56, 360, 48), Font = new Font("Arial", 10) });
             }
+            AcceptButton = Look.Press(this, "FINISH", new Rectangle(130, 372, 200, 44), Color.White, Close);
+            Look.Press(this, "NEW QR CODE", new Rectangle(70, 428, 150, 34), Color.Gray, NewKey);
+            Look.Press(this, "REMOVE", new Rectangle(240, 428, 150, 34), Look.Red, Remove);
+        }
+
+        void Remove()
+        {
+            Setup.Remove();
+            Close();
         }
     }
 
@@ -1229,7 +1459,22 @@ namespace PortalRemoteUnlock
                 }
                 if (!Administrator) return 2;
                 // For the build's own check of the setup screen: a made-up key, pictured and closed.
-                if (job == "--preview" && args.Length > 1) { Native.SetProcessDPIAware(); KeyScreen.Show(Totp.NewSecret(), args[1]); return 0; }
+                if (job == "--preview" && args.Length > 1)
+                {
+                    // Each window in turn, with a made-up key. Nothing is installed or changed.
+                    Native.SetProcessDPIAware();
+                    Application.EnableVisualStyles();
+                    KeyScreen.Show(Totp.NewSecret(), Path.Combine(args[1], "setup-key.png"));
+                    for (int page = 0; page < 2; page++)
+                        using (var window = new SetupWindow())
+                        {
+                            if (page == 0) window.Welcome(); else window.Done();
+                            window.TopMost = true;
+                            Look.PictureAndClose(window, Path.Combine(args[1], page == 0 ? "setup-start.png" : "setup-done.png"));
+                            Application.Run(window);
+                        }
+                    return 0;
+                }
                 if (job == "--install-quiet") { Console.WriteLine(Setup.Install(args.Length > 1 ? args[1] : Setup.SessionAccount())); return 0; }
                 if (job == "--remove-quiet") { Setup.Remove(); return 0; }
                 Application.EnableVisualStyles();

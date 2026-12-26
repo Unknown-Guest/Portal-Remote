@@ -276,8 +276,14 @@ function drawLock() {
   $('#status').style.visibility = lock.secure ? 'hidden' : '';
   $('#lock').hidden = !lock.secure || pictured;
   $('#lockform').hidden = !lock.addon || lock.granted;
+  $('#lockmissing').hidden = lock.addon;
+  $('#lockhelp').hidden = !pictured;
+  $('#lockhelp span').textContent = touch ? 'Tap the picture, then type your password' : 'Click the picture, then type your password';
+  $('#lockkeys').hidden = !touch;
   if (!lock.secure || lock.granted) { $('#lockerror').textContent = ''; $('#lockcode').value = ''; }
 }
+$('#lockkeys').onclick = () => $('#typing').focus();
+$('#lockkeys').onmousedown = (e) => e.preventDefault();
 $('#lockform').onsubmit = (e) => {
   e.preventDefault();
   $('#lockerror').textContent = '';

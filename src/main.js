@@ -83,11 +83,11 @@ function start() {
     copy: (text) => clipboard.writeText(text),
     openFolder: () => { require('fs').mkdirSync(host.files.dir, { recursive: true }); electron.shell.openPath(host.files.dir); },
     startup: { get: () => app.getLoginItemSettings(loginItem).openAtLogin, set: (openAtLogin) => app.setLoginItemSettings({ ...loginItem, openAtLogin }) },
-    addon: () => {
-      // Runs it where it is installed, or downloads it. Windows asks for approval either way.
-      const { PROGRAM } = require('./core/unlock');
-      if (require('fs').existsSync(PROGRAM)) electron.shell.openPath(PROGRAM);
-      else electron.shell.openExternal('https://github.com/Unknown-Guest/Portal-Remote/releases/latest/download/PortalRemoteUnlock.exe');
+    addon: async () => {
+      const file = await require('./core/addon').download(app.getVersion());
+      // Windows asks for approval, then its setup window opens.
+      const failed = await electron.shell.openPath(file);
+      if (failed) throw new Error(failed);
     },
     install: () => { quitting = true; require('electron-updater').autoUpdater.quitAndInstall(true, true); },
   });
