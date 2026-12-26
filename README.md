@@ -67,9 +67,19 @@ The home page lists the windows open on the PC, to switch to or close, and the p
 
 **Game mouse** (computer only) locks the pointer to the picture. Press Esc to release it.
 
+## Lock screen and administrator prompts
+
+An optional add-on, **PortalRemoteUnlock.exe**, lets a signed-in device see and use them. Install it on the PC (Settings, Lock screen, Add), which needs administrator approval, and type its setup key into your authenticator app as a second entry. When the PC is locked or asks for administrator approval, the other device is asked for that entry's code.
+
+- It is a Windows service with full rights. It listens only to your Windows account on this PC, pictures and types only on the lock screen and administrator prompts, and keeps its key where ordinary programs cannot read it.
+- While in use, the lock screen shows who is connected, with a Disconnect button.
+- A code lasts until the screen is unlocked or the prompt is answered, or 2 minutes without input, or 10 minutes.
+- It does not update itself. It cannot help after a restart, before you have signed in to Windows.
+
 ## Limits
 
-- The Windows lock screen, sign-in screen and administrator prompts cannot be seen or controlled, and programs run as administrator ignore remote input.
+- Without the add-on the lock screen and administrator prompts cannot be seen or controlled. Programs run as administrator ignore remote input.
+- After a restart, somebody has to sign in at the PC.
 - Ctrl+Alt+Del cannot be sent.
 
 ## Build

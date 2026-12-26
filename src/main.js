@@ -43,7 +43,8 @@ function start() {
     open: (file) => electron.shell.openPath(file),
     icon: async (file) => (await app.getFileIcon(file, { size: 'normal' })).toDataURL(),
   });
-  host = new Host({ electron, dataDir, backend, apps });
+  const unlock = process.platform === 'win32' ? new (require('./core/unlock').Unlock)() : null;
+  host = new Host({ electron, dataDir, backend, apps, unlock });
 
   Menu.setApplicationMenu(null);
   const icon = path.join(__dirname, 'web', 'icon.png');
@@ -82,6 +83,12 @@ function start() {
     copy: (text) => clipboard.writeText(text),
     openFolder: () => { require('fs').mkdirSync(host.files.dir, { recursive: true }); electron.shell.openPath(host.files.dir); },
     startup: { get: () => app.getLoginItemSettings(loginItem).openAtLogin, set: (openAtLogin) => app.setLoginItemSettings({ ...loginItem, openAtLogin }) },
+    addon: () => {
+      // Runs it where it is installed, or downloads it. Windows asks for approval either way.
+      const { PROGRAM } = require('./core/unlock');
+      if (require('fs').existsSync(PROGRAM)) electron.shell.openPath(PROGRAM);
+      else electron.shell.openExternal('https://github.com/Unknown-Guest/Portal-Remote/releases/latest/download/PortalRemoteUnlock.exe');
+    },
     install: () => { quitting = true; require('electron-updater').autoUpdater.quitAndInstall(true, true); },
   });
   ipcMain.handle('api', async (e, name, args) => {

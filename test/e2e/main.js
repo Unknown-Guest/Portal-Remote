@@ -60,7 +60,11 @@ app.whenReady().then(async () => {
     icon: async () => '',
     windows: { list: () => windowList, focus: (id) => { opened.push(`focus ${id}`); return true; }, close: (id) => { windowList = windowList.filter((w) => w.id !== id); return true; } },
   });
-  const host = new Host({ electron, dataDir, backend, router, filesDir, apps, power: async (action) => { power.push(action); return true; } });
+  // A stand-in for the lock screen add-on.
+  const addon = Object.assign(new (require('events').EventEmitter)(), {
+    sent: [], installed: () => true, start() {}, stop() {}, send(m) { this.sent.push(m); }, input(m) { this.sent.push(m); },
+  });
+  const host = new Host({ electron, dataDir, backend, router, filesDir, apps, unlock: addon, power: async (action) => { power.push(action); return true; } });
   const api = makeApi({ host, QRCode, updates: { get: () => ({ version: '0.1.1', status: 'Up to date', ready: '' }) }, startup: { get: () => true, set() {} }, copy() {}, openFolder() {} });
   const admin = new BrowserWindow({ width: 1040, height: 900, show: true, webPreferences: { preload: path.join(__dirname, '../../src/host/preload.js') } });
   ipcMain.handle('api', async (_e, name, args) => { try { return { value: await api(name, args) }; } catch (err) { return { error: err.message }; } });
@@ -363,6 +367,34 @@ app.whenReady().then(async () => {
     await touch('touchEnd', []);
     await until('fitted', async () => !(await zoom()), 5000);
     console.log('phone buttons and zoom work');
+
+    // The PC is locked.
+    const hidden = (id) => run(viewer, `document.querySelector('${id}').hidden`);
+    addon.emit('message', { t: 'state', secure: true, granted: false });
+    await until('asked for a code', async () => !(await hidden('#lock')) && !(await hidden('#lockform')));
+    log.length = 0;
+    await touch('touchStart', [[195, 300]]);
+    await touch('touchEnd', []);
+    await sleep(300);
+    assert.ok(!log.some((l) => l[0] === 'button') && !addon.sent.some((m) => m.t === 'md'), 'input got through to a locked PC without a code');
+    await phoneShot('10c-phone-locked');
+    await run(viewer, `document.querySelector('#lockcode').value='123456';document.querySelector('#lockgo').click()`);
+    await until('the code reaches the add-on', () => addon.sent.some((m) => m.t === 'unlock' && m.code === '123456' && m.name));
+    addon.emit('message', { t: 'denied', reason: 'code' });
+    await until('wrong code shown', () => run(viewer, 'document.querySelector("#lockerror").textContent==="WRONG CODE"'));
+    addon.emit('message', { t: 'state', secure: true, granted: true });
+    const picture = nativeImage.createFromPath(path.join(__dirname, '../../src/web/icon.png')).toJPEG(80).toString('base64');
+    addon.emit('message', { t: 'frame', jpg: picture });
+    await until('lock screen shown', async () => !(await hidden('#lockimg')) && (await hidden('#lock')));
+    addon.sent.length = 0;
+    await touch('touchStart', [[195, 400]]);
+    await touch('touchEnd', []);
+    await until('the tap goes to the add-on', () => addon.sent.some((m) => m.t === 'md'));
+    assert.ok(!log.some((l) => l[0] === 'button'), 'the tap also went to the desktop');
+    addon.emit('message', { t: 'state', secure: false, granted: false });
+    await until('back to the desktop', async () => (await hidden('#lockimg')) && (await hidden('#lock')));
+    await until('picture after unlocking', () => run(viewer, 'document.querySelector("video").currentTime>0.3'), 30000);
+    console.log('lock screen works in the page');
     await run(viewer, 'drawBar()');
     await phoneShot('10-phone-connected');
     await run(viewer, `[...document.querySelectorAll('#bar button')].find((b)=>b.textContent==='Keys').click()`);

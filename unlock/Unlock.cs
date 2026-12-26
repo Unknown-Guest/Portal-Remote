@@ -513,6 +513,21 @@ namespace PortalRemoteUnlock
         }
     }
 
+    // A window that never takes the keyboard away from the password box or the prompt under it.
+    class Notice : Form
+    {
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var p = base.CreateParams;
+                p.ExStyle |= 0x08000000;
+                return p;
+            }
+        }
+    }
+
     class Banner
     {
         volatile Form form;
@@ -542,7 +557,7 @@ namespace PortalRemoteUnlock
         static Form Make(string who, Action disconnect)
         {
             var width = 520;
-            var window = new Form
+            var window = new Notice
             {
                 FormBorderStyle = FormBorderStyle.None, TopMost = true, ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
                 BackColor = Color.White, Bounds = new Rectangle((Native.GetSystemMetrics(0) - width) / 2, 0, width, 60), Padding = new Padding(2)
@@ -664,11 +679,7 @@ namespace PortalRemoteUnlock
         // Whether the person at the keyboard of this PC is the one whose app is asking.
         bool AtConsole()
         {
-#if TESTING
-            return true;
-#else
             return clientSession == Native.WTSGetActiveConsoleSessionId();
-#endif
         }
 
         void Tell()
@@ -783,6 +794,7 @@ namespace PortalRemoteUnlock
                 while ((m = channel.Read(8 * 1024 * 1024)) != null)
                 {
                     var t = Channel.Text(m, "t");
+                    Channel picture = null;
                     lock (gate)
                     {
                         if (agent != channel) break;
@@ -794,9 +806,11 @@ namespace PortalRemoteUnlock
                             Tell();
                         }
                         else if (t == "disconnect") End("closed-at-pc");
-                        else if (t == "frame" && granted && client != null) client.Send(m);
+                        else if (t == "frame" && granted) picture = client;
                         else if (t == "problem") Log(Channel.Text(m, "s"));
                     }
+                    // Sent without holding the gate, so an app that stops reading cannot stall everything else.
+                    if (picture != null) picture.Send(m);
                 }
                 pipe.Dispose();
             }) { IsBackground = true }.Start();

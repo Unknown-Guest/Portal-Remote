@@ -131,6 +131,7 @@ const PAGES = {
       card('key', 'Security',
         item('Password', null, btn('key', 'Change', () => changePassword(), { disabled: busy })),
         item('Authenticator', null, btn('refresh', 'Replace', () => changeAuthenticator(), { disabled: busy })),
+        item('Lock screen', s.addon ? 'On' : 'Off', btn(s.addon ? 'sliders' : 'download', s.addon ? 'Manage' : 'Add', () => call('addon'), { disabled: busy })),
         item('Version', `${s.update.version}${s.update.status ? ` \u00b7 ${s.update.status}` : ''}`,
           s.update.ready ? btn('refresh', 'Restart and update', () => call('updateInstall'), { disabled: busy }) : btn('refresh', 'Check', async () => { await call('updateCheck'); await draw(true); }))),
     ];

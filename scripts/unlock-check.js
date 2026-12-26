@@ -70,6 +70,10 @@ function code(secret) {
   assert.strictEqual(last('denied')?.reason, 'not-locked', 'it allowed control of an ordinary desktop');
   assert.strictEqual(frames, 0, 'it pictured an ordinary desktop');
 
+  // A password for this throwaway machine's account, to unlock it with.
+  const password = `Pr-${crypto.randomBytes(12).toString('hex')}!`;
+  run('net', ['user', process.env.USERNAME, password]);
+
   // Lock this machine. (A server asks for Ctrl+Alt+Del first, which a PC does not.)
   ps("Set-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' DisableCAD 1");
   run('rundll32.exe', ['user32.dll,LockWorkStation']);
@@ -93,12 +97,15 @@ function code(secret) {
     send({ t: 'key', scan: 0x39, down: false });
     await sleep(3000);
     picture('2-after-space');
-    send({ t: 'text', s: 'hello' });
+    send({ t: 'text', s: password });
     await sleep(2000);
     picture('3-after-typing');
-    send({ t: 'end' });
-    await sleep(1000);
-    assert.strictEqual(last('ended')?.reason, 'ended');
+    send({ t: 'key', scan: 0x1c, down: true });
+    send({ t: 'key', scan: 0x1c, down: false });
+    await sleep(10000);
+    assert.strictEqual(last('ended')?.reason, 'unlocked', 'the password did not unlock the machine');
+    assert.strictEqual(last('state')?.secure, false);
+    console.log('unlocked with the password');
     const before = frames;
     await sleep(2000);
     assert.strictEqual(frames, before, 'pictures carried on after it ended');

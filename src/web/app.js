@@ -29,7 +29,7 @@ let muted = store('muted') === '1', ownPointer = store('pointer') === '1', stret
 
 let state = {}, heard = 0, ws = null, pc = null, offer = 0, queued = [], monitors = [], monitor = 0, retries = 0, watchdog = 0, poll = 0;
 const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
-const controls = control({ stage: $('#stage'), video: $('#video'), typing: $('#typing'), send, options });
+const controls = control({ stage: $('#stage'), video: $('#video'), still: $('#lockimg'), typing: $('#typing'), send, options });
 
 // --- signing in ---
 let view = 'form';
@@ -108,6 +108,9 @@ function open() {
       else queued.push(m.candidate);
     } else if (m.t === 'monitors') { monitors = m.list; if (m.current !== monitor) controls.fit(); monitor = m.current; controls.release(); drawBar(); fromHome.monitors(); }
     else if (m.t === 'error') $('#status').textContent = m.message;
+    else if (m.t === 'lock') { lock = m; drawLock(); }
+    else if (m.t === 'lockframe') { if (lock.granted && view === 'session') { $('#lockimg').src = `data:image/jpeg;base64,${m.jpg}`; drawLock(); } }
+    else if (m.t === 'lock-denied') { $('#lockerror').textContent = m.reason === 'code' ? 'WRONG CODE' : m.reason === 'wait' ? `WAIT ${Math.ceil(m.seconds / 60)} MIN` : ''; }
     else if (m.t === 'bye') ended = m.reason;
     else if (m.t === 'home') { if (view === 'session') back(); }
     else if (m.t === 'clip') { const box = $(view === 'session' ? '#clip' : '#homeclip textarea'); if (box) { box.value = m.s; box.select(); navigator.clipboard?.writeText(m.s).catch(() => {}); note('RECEIVED'); } }
@@ -246,6 +249,8 @@ $('#video').onplaying = () => {
 };
 $('#top').addEventListener('pointerdown', () => clearTimeout(tuck));
 function closeScreen() {
+  lock = { secure: false, granted: false, addon: false };
+  drawLock();
   clearTimeout(watchdog);
   clearTimeout(tuck);
   pc?.close();
@@ -260,6 +265,26 @@ function closeScreen() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   controls.release();
 }
+// --- the lock screen and administrator prompts ---
+let lock = { secure: false, granted: false, addon: false };
+function drawLock() {
+  const img = $('#lockimg');
+  if (!lock.secure || !lock.granted) img.removeAttribute('src');
+  const pictured = img.hasAttribute('src');
+  img.hidden = !pictured;
+  $('#video').style.visibility = lock.secure ? 'hidden' : '';
+  $('#status').style.visibility = lock.secure ? 'hidden' : '';
+  $('#lock').hidden = !lock.secure || pictured;
+  $('#lockform').hidden = !lock.addon || lock.granted;
+  if (!lock.secure || lock.granted) { $('#lockerror').textContent = ''; $('#lockcode').value = ''; }
+}
+$('#lockform').onsubmit = (e) => {
+  e.preventDefault();
+  $('#lockerror').textContent = '';
+  send({ t: 'lock-code', code: $('#lockcode').value.trim() });
+  $('#lockcode').value = '';
+};
+
 // --- the bar ---
 function item(name, label, onclick, props = {}) {
   return el('button', { type: 'button', ...props, onclick, onmousedown: (e) => e.preventDefault() }, icon(name), el('span', { textContent: label }));

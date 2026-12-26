@@ -40,13 +40,15 @@ function publicCandidate(candidate, lanIp, publicIp) {
 }
 
 class Host extends EventEmitter {
-  constructor({ electron, dataDir, backend, filesDir, router = upnp, authority = trusted, power = system.power, apps = null, lookup = upnp.publicAddress }) {
+  constructor({ electron, dataDir, backend, filesDir, router = upnp, authority = trusted, power = system.power, apps = null, unlock = null, lookup = upnp.publicAddress }) {
     super();
     this.electron = electron;
     this.dataDir = dataDir;
     this.router = router;
     this.power = power;
     this.apps = apps;
+    this.unlock = unlock; // the lock screen add-on, when there is one
+    this.lock = { secure: false, granted: false, addon: false };
     this.lookup = lookup;
     this.files = new Files(filesDir || path.join(electron.app.getPath('downloads'), 'Portal Remote'));
     this.watching = false; // whether the other device is looking at the screen, or only at its home page
@@ -90,6 +92,9 @@ class Host extends EventEmitter {
       this.stopCapture();
       this.quality = clean();
       this.monitor = this.primaryIndex();
+      const locked = this.electron.powerMonitor?.getSystemIdleState(1) === 'locked';
+      this.lock = { secure: locked, granted: false, addon: false };
+      this.unlock?.start();
       this.stayAwake();
       this.emit('connected', live);
       this.emit('change');
@@ -99,6 +104,7 @@ class Host extends EventEmitter {
       if (this.server.live) return;
       this.watching = false;
       this.stopCapture();
+      this.unlock?.stop();
       this.stayAwake();
       this.emit('disconnected');
       this.emit('change');
@@ -108,6 +114,11 @@ class Host extends EventEmitter {
       this.emit('received', name);
       this.sendFiles();
     });
+    this.unlock?.on('message', (m) => this.fromUnlock(m));
+    this.unlock?.on('gone', () => this.locked({ secure: false, granted: false, addon: false }));
+    // Without the add-on, the other device can at least be told that the PC is locked.
+    this.electron.powerMonitor?.on('lock-screen', () => { if (!this.lock.addon) this.locked({ secure: true }); });
+    this.electron.powerMonitor?.on('unlock-screen', () => { if (!this.lock.addon) this.locked({ secure: false }); });
     this.electron.ipcMain.on('capture', (e, m) => {
       if (e.sender === this.capture?.webContents && m.n === this.generation) this.fromCapture(m);
     });
@@ -128,9 +139,36 @@ class Host extends EventEmitter {
     this.server.send({ t: 'monitors', current: this.monitor, list: this.displays().map((d, i) => `${i + 1} \u00b7 ${Math.round(d.size.width * d.scaleFactor)}\u00d7${Math.round(d.size.height * d.scaleFactor)}`) });
   }
 
+  // --- the lock screen and administrator prompts ---
+  locked(change) {
+    const was = this.lock.secure;
+    this.lock = { ...this.lock, ...change };
+    this.server.send({ t: 'lock', ...this.lock });
+    if (was === this.lock.secure) return;
+    // Keys held on one side of the change would otherwise stay down.
+    this.input.release();
+    // The picture of the desktop often stops while the other screen is up.
+    if (was && this.watching) this.startCapture();
+  }
+  fromUnlock(m) {
+    if (m.t === 'state') return this.locked({ secure: m.secure === true, granted: m.granted === true, addon: true });
+    if (m.t === 'frame') {
+      // Left out when the connection is behind; a newer one follows.
+      return this.lock.granted && !this.server.behind() ? this.server.send({ t: 'lockframe', jpg: m.jpg }) : undefined;
+    }
+    if (m.t === 'denied') return this.server.send({ t: 'lock-denied', reason: m.reason, seconds: m.seconds });
+    if (m.t === 'ended') {
+      this.locked({ granted: false });
+      // The Disconnect button on the lock screen works like the one in the app.
+      if (m.reason === 'closed-at-pc') this.disconnect();
+    }
+    return undefined;
+  }
+
   // --- the other device ---
   fromViewer(m) {
     if (m.t === 'ready') {
+      this.server.send({ t: 'lock', ...this.lock });
       this.quality = clean(m.quality);
       this.watching = true;
       this.stayAwake();
@@ -142,8 +180,10 @@ class Host extends EventEmitter {
       this.watching = false;
       this.input.release();
       this.stopCapture();
+      this.unlock?.send({ t: 'end' });
       return this.stayAwake();
     }
+    if (m.t === 'lock-code') return this.unlock?.send({ t: 'unlock', code: String(m.code).slice(0, 6), name: this.server.live.device.name });
     if (m.t === 'info') return this.server.send({ t: 'info', ...system.info(this.files.dir) });
     if (m.t === 'preview') return this.preview();
     if (m.t === 'files') return this.sendFiles();
@@ -174,6 +214,8 @@ class Host extends EventEmitter {
       return this.toCapture(m.t === 'answer' ? { t: 'answer', sdp: String(m.sdp) } : { t: 'ice', candidate: m.candidate });
     }
     if (m.t === 'md' && this.watching) this.clickedAt = Date.now();
+    // While Windows shows the lock screen or a prompt, only the add-on can type there, and only once it allows it.
+    if (this.lock.secure && m.t !== 'media') return this.lock.granted ? this.unlock?.input(m) : undefined;
     return this.input.handle(m);
   }
 
@@ -408,6 +450,7 @@ class Host extends EventEmitter {
       forward: this.mapping?.manual ? [`TCP ${this.cfg.port}`, `UDP ${this.cfg.port + 1}\u2013${this.cfg.port + MEDIA_PORTS}`, ...(this.cfg.trusted ? ['TCP 80'] : [])] : [],
       connected: live ? { name: live.device.name, ip: live.ip, since: live.since } : null,
       trust: this.issuing ? 'GETTING' : this.publicTls ? 'ON' : '', trustedUntil: this.publicTls?.until || 0, trustedError: this.trustedError,
+      addon: !!this.unlock?.installed(),
       devices: this.auth.devices(), pending: this.auth.waiting(), signins: this.auth.data.signins,
     };
   }

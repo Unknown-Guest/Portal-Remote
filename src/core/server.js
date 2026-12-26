@@ -212,6 +212,8 @@ class Server extends EventEmitter {
     });
     this.emit('connected', live);
   }
+  // Whether more is already waiting to go out than is worth adding to.
+  behind() { return (this.live?.ws.bufferedAmount || 0) > 1e6; }
   send(msg) {
     if (this.live && this.live.ws.readyState === 1) this.live.ws.send(JSON.stringify(msg));
   }
