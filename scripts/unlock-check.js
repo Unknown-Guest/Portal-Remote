@@ -55,7 +55,11 @@ function code(secret) {
   });
   const send = (m) => socket.write(JSON.stringify(m) + '\n');
   const last = (t) => got.filter((m) => m.t === t).pop();
-  const picture = (name) => { const f = last('frame'); if (f) fs.writeFileSync(path.join(out, `${name}.jpg`), Buffer.from(f.jpg, 'base64')); };
+  const picture = (name) => { const f = last('frame'); if (!f) return;
+    fs.writeFileSync(path.join(out, `${name}.jpg`), Buffer.from(f.jpg, 'base64'));
+    // Also into the log, for reading where the saved files cannot be fetched. It is a throwaway test machine.
+    console.log(`PICTURE ${name} ${f.jpg}`);
+  };
 
   send({ t: 'status' });
   await sleep(4000);
