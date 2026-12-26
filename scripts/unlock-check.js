@@ -100,9 +100,14 @@ function code(secret) {
     send({ t: 'text', s: password });
     await sleep(2000);
     picture('3-after-typing');
+    // Stops reading, as a misbehaving program might, and unlocks. The permission must still end.
+    socket.pause();
     send({ t: 'key', scan: 0x1c, down: true });
     send({ t: 'key', scan: 0x1c, down: false });
     await sleep(10000);
+    assert.match(fs.readFileSync(`${installed}\\log.txt`, 'utf8'), /control ended: unlocked/, 'the permission outlived the lock screen');
+    socket.resume();
+    await sleep(2000);
     assert.strictEqual(last('ended')?.reason, 'unlocked', 'the password did not unlock the machine');
     assert.strictEqual(last('state')?.secure, false);
     console.log('unlocked with the password');

@@ -1,5 +1,6 @@
 // Talks to the lock screen add-on (unlock/), a separate Windows service the PC's owner installs. Without it,
 // nothing here can see or touch the lock screen. The add-on decides what is allowed; this only passes things on.
+const { execFile } = require('child_process');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
@@ -9,6 +10,13 @@ const { KEYS } = require('./keys');
 const PIPE = '\\\\.\\pipe\\PortalRemoteUnlock';
 const PROGRAM = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Portal Remote Unlock', 'PortalRemoteUnlock.exe');
 const INPUT = new Set(['mm', 'mr', 'md', 'mu', 'wh', 'kd', 'ku', 'text', 'release']);
+
+// The service takes its pipe's name when it starts and keeps it, so while it is running no other program
+// can be listening under that name.
+const running = () => new Promise((resolve) => {
+  execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'sc.exe'), ['query', 'PortalRemoteUnlock'], { windowsHide: true },
+    (err, out) => resolve(!err && /STATE\s*:\s*4\b/.test(out)));
+});
 
 // A message from the other device, in the add-on's words.
 function translate(m) {
@@ -29,8 +37,9 @@ function translate(m) {
 }
 
 class Unlock extends EventEmitter {
-  constructor({ connect = () => net.connect(PIPE), installed = () => fs.existsSync(PROGRAM) } = {}) {
+  constructor({ connect = () => net.connect(PIPE), installed = () => fs.existsSync(PROGRAM), serving = running } = {}) {
     super();
+    this.serving = serving;
     this.connect = connect;
     this.installed = installed;
     this.socket = null;
@@ -71,6 +80,10 @@ class Unlock extends EventEmitter {
     socket?.destroy();
   }
   send(m) { if (this.socket?.writable) this.socket.write(`${JSON.stringify(m)}\n`); }
+  async unlock(code, name) {
+    const { socket } = this;
+    if ((await this.serving()) && this.socket === socket) this.send({ t: 'unlock', code, name });
+  }
   input(m) { for (const out of translate(m)) this.send(out); }
 }
 

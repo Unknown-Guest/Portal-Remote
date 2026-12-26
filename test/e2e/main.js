@@ -62,7 +62,7 @@ app.whenReady().then(async () => {
   });
   // A stand-in for the lock screen add-on.
   const addon = Object.assign(new (require('events').EventEmitter)(), {
-    sent: [], installed: () => true, start() {}, stop() {}, send(m) { this.sent.push(m); }, input(m) { this.sent.push(m); },
+    sent: [], installed: () => true, start() {}, stop() {}, send(m) { this.sent.push(m); }, unlock(code, name) { this.sent.push({ t: 'unlock', code, name }); }, input(m) { this.sent.push(m); },
   });
   const host = new Host({ electron, dataDir, backend, router, filesDir, apps, unlock: addon, power: async (action) => { power.push(action); return true; } });
   const api = makeApi({ host, QRCode, updates: { get: () => ({ version: '0.1.1', status: 'Up to date', ready: '' }) }, startup: { get: () => true, set() {} }, copy() {}, openFolder() {} });

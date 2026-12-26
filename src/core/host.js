@@ -183,7 +183,7 @@ class Host extends EventEmitter {
       this.unlock?.send({ t: 'end' });
       return this.stayAwake();
     }
-    if (m.t === 'lock-code') return this.unlock?.send({ t: 'unlock', code: String(m.code).slice(0, 6), name: this.server.live.device.name });
+    if (m.t === 'lock-code') return this.unlock?.unlock(String(m.code).slice(0, 6), this.server.live.device.name);
     if (m.t === 'info') return this.server.send({ t: 'info', ...system.info(this.files.dir) });
     if (m.t === 'preview') return this.preview();
     if (m.t === 'files') return this.sendFiles();

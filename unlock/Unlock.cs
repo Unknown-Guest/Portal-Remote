@@ -140,6 +140,71 @@ namespace PortalRemoteUnlock
         }
     }
 
+    // --- wrong-code count and the last code used, kept so that a restart does not clear them ----------------
+    static class Count
+    {
+        static string File_ { get { return Path.Combine(Store.Folder, "count"); } }
+        public static void Load(out long lastCode, out int failures, out int blocks, out DateTime blockedUntil)
+        {
+            lastCode = -1; failures = blocks = 0; blockedUntil = DateTime.MinValue;
+            try
+            {
+                var p = File.ReadAllText(File_).Split(' ');
+                lastCode = long.Parse(p[0]); failures = int.Parse(p[1]); blocks = int.Parse(p[2]); blockedUntil = new DateTime(long.Parse(p[3]), DateTimeKind.Utc);
+            }
+            catch (Exception) { }
+        }
+        public static void Save(long lastCode, int failures, int blocks, DateTime blockedUntil)
+        {
+            try { File.WriteAllText(File_, lastCode + " " + failures + " " + blocks + " " + blockedUntil.Ticks); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    // Sends from its own thread, so an app that stops reading cannot hold anything else up.
+    class Outbox
+    {
+        readonly Channel channel;
+        readonly Queue<Dictionary<string, object>> waiting = new Queue<Dictionary<string, object>>();
+        readonly AutoResetEvent arrived = new AutoResetEvent(false);
+        Dictionary<string, object> picture;
+        volatile bool closed;
+
+        public Outbox(Channel channel)
+        {
+            this.channel = channel;
+            new Thread(Run) { IsBackground = true }.Start();
+        }
+        public void Send(Dictionary<string, object> message)
+        {
+            lock (waiting) { if (waiting.Count < 100) waiting.Enqueue(message); }
+            arrived.Set();
+        }
+        // Only the newest picture is worth sending.
+        public void Show(Dictionary<string, object> message)
+        {
+            lock (waiting) picture = message;
+            arrived.Set();
+        }
+        public void Close() { closed = true; arrived.Set(); }
+        void Run()
+        {
+            while (!closed)
+            {
+                Dictionary<string, object> next = null;
+                lock (waiting)
+                {
+                    if (waiting.Count > 0) next = waiting.Dequeue();
+                    else { next = picture; picture = null; }
+                }
+                if (next == null) { arrived.WaitOne(500); continue; }
+                try { channel.Send(next); }
+                catch (Exception) { return; }
+            }
+        }
+    }
+
     // --- lines of JSON over a pipe ----------------------------------------------------------------------------
     class Channel
     {
@@ -265,6 +330,13 @@ namespace PortalRemoteUnlock
         [DllImport("user32.dll", SetLastError = true)] public static extern bool SetThreadDesktop(IntPtr desktop);
         [DllImport("user32.dll")] public static extern IntPtr GetThreadDesktop(int thread);
         [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr desktop);
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SECURITY_ATTRIBUTES { public int length; public IntPtr descriptor; public bool inherit; }
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr CreateDesktop(string name, IntPtr device, IntPtr mode, int flags, uint access, ref SECURITY_ATTRIBUTES security);
+        [DllImport("user32.dll", SetLastError = true)] public static extern bool SwitchDesktop(IntPtr desktop);
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text, int revision, out IntPtr descriptor, IntPtr size);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool GetUserObjectInformation(IntPtr handle, int index, StringBuilder name, int size, out int needed);
         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
@@ -320,6 +392,7 @@ namespace PortalRemoteUnlock
             {
                 pipe.Connect(10000);
                 channel = new Channel(pipe);
+                new Thread(Guard) { IsBackground = true }.Start();
                 new Thread(Watch) { IsBackground = true }.Start();
                 new Thread(Type) { IsBackground = true }.Start();
                 Dictionary<string, object> m;
@@ -342,14 +415,32 @@ namespace PortalRemoteUnlock
             arrived.Set();
         }
 
-        // Says which screen Windows is showing, and while in use, sends pictures of it.
+        // Says which screen Windows is showing. Leaving the lock screen or prompt ends the use at once, here,
+        // without waiting to be told, so that a second prompt raised straight afterwards is not covered.
+        void Guard()
+        {
+            var follow = new Follower();
+            bool? told = null;
+            while (!closing)
+            {
+                bool secure = follow.Follow() && follow.Secure;
+                if (!secure && active) { active = false; Queue(Channel.Message("t", "release")); }
+                if (told != secure)
+                {
+                    told = secure;
+                    channel.Send(Channel.Message("t", "desktop", "secure", secure, "name", follow.Name));
+                }
+                Thread.Sleep(40);
+            }
+        }
+
+        // While in use, sends pictures of the lock screen or prompt.
         void Watch()
         {
             var follow = new Follower();
             var jpeg = Array.Find(ImageCodecInfo.GetImageEncoders(), c => c.MimeType == "image/jpeg");
             var quality = new EncoderParameters(1);
             quality.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 70L);
-            bool? told = null;
             var last = "";
             var sent = DateTime.MinValue;
             var failure = "";
@@ -357,11 +448,6 @@ namespace PortalRemoteUnlock
             {
                 bool ok = follow.Follow();
                 bool secure = ok && follow.Secure;
-                if (told != secure)
-                {
-                    told = secure;
-                    channel.Send(Channel.Message("t", "desktop", "secure", secure, "name", follow.Name));
-                }
                 if (!secure || !active)
                 {
                     HideBanner();
@@ -408,8 +494,8 @@ namespace PortalRemoteUnlock
                 Dictionary<string, object> m = null;
                 lock (inputs) { if (inputs.Count > 0) m = inputs.Dequeue(); }
                 if (m == null) { arrived.WaitOne(500); continue; }
-                // Nothing is typed anywhere except the lock screen and administrator prompts.
-                if (!follow.Follow() || !follow.Secure) { keys.Clear(); buttons.Clear(); continue; }
+                // Nothing is typed anywhere except the lock screen and administrator prompts, while allowed.
+                if (!follow.Follow() || !follow.Secure || (!active && Channel.Text(m, "t") != "release")) { keys.Clear(); buttons.Clear(); continue; }
                 Play(m, keys, buttons);
             }
         }
@@ -598,16 +684,22 @@ namespace PortalRemoteUnlock
         readonly object gate = new object();
         readonly string account, secret;
         NamedPipeServerStream front;
-        volatile Channel client, agent;
+        volatile Outbox client;
+        volatile Channel agent;
         Process helper;
         int helperSession = -1, clientSession = -1;
         bool secure, granted;
-        DateTime used, since, blockedUntil = DateTime.MinValue;
-        long lastCode = -1;
+        DateTime used, since, blockedUntil;
+        long lastCode;
         int failures, blocks;
         volatile bool stopping;
 
-        public Broker(string account, string secret) { this.account = account; this.secret = secret; }
+        public Broker(string account, string secret)
+        {
+            this.account = account;
+            this.secret = secret;
+            Count.Load(out lastCode, out failures, out blocks, out blockedUntil);
+        }
 
         public void Start()
         {
@@ -639,7 +731,13 @@ namespace PortalRemoteUnlock
                 catch (IOException) { Recycle(); continue; }
                 try { Talk(); }
                 catch (Exception error) { Log(error.ToString()); }
-                lock (gate) { End(null); client = null; clientSession = -1; }
+                lock (gate)
+                {
+                    End(null);
+                    if (client != null) client.Close();
+                    client = null;
+                    clientSession = -1;
+                }
                 EndHelper();
                 Recycle();
             }
@@ -656,7 +754,7 @@ namespace PortalRemoteUnlock
             int process, session;
             if (!Native.GetNamedPipeClientProcessId(front.SafePipeHandle.DangerousGetHandle(), out process) || !Native.ProcessIdToSessionId(process, out session)) return;
             var channel = new Channel(front);
-            lock (gate) { client = channel; clientSession = session; }
+            lock (gate) { client = new Outbox(channel); clientSession = session; }
             Dictionary<string, object> m;
             while ((m = channel.Read(65536)) != null)
             {
@@ -704,14 +802,17 @@ namespace PortalRemoteUnlock
                     if (++failures >= 5)
                     {
                         failures = 0;
-                        blockedUntil = DateTime.UtcNow.AddMinutes(15 * Math.Pow(2, Math.Min(blocks++, 6)));
+                        // 15 minutes, then half an hour, then an hour each time.
+                        blockedUntil = DateTime.UtcNow.AddMinutes(15 * Math.Pow(2, Math.Min(blocks++, 2)));
                         Log("Five wrong codes; codes are refused for a while.");
                     }
+                    Count.Save(lastCode, failures, blocks, blockedUntil);
                     client.Send(Channel.Message("t", "denied", "reason", "code"));
                     return;
                 }
                 lastCode = counter;
                 failures = blocks = 0;
+                Count.Save(lastCode, failures, blocks, blockedUntil);
                 granted = true;
                 used = since = DateTime.UtcNow;
                 var name = Channel.Text(m, "name") ?? "";
@@ -763,6 +864,7 @@ namespace PortalRemoteUnlock
             Process old;
             lock (gate)
             {
+                End("ended");
                 old = helper;
                 helper = null;
                 agent = null;
@@ -794,7 +896,6 @@ namespace PortalRemoteUnlock
                 while ((m = channel.Read(8 * 1024 * 1024)) != null)
                 {
                     var t = Channel.Text(m, "t");
-                    Channel picture = null;
                     lock (gate)
                     {
                         if (agent != channel) break;
@@ -806,11 +907,9 @@ namespace PortalRemoteUnlock
                             Tell();
                         }
                         else if (t == "disconnect") End("closed-at-pc");
-                        else if (t == "frame" && granted) picture = client;
+                        else if (t == "frame" && granted && secure && client != null) client.Show(m);
                         else if (t == "problem") Log(Channel.Text(m, "s"));
                     }
-                    // Sent without holding the gate, so an app that stops reading cannot stall everything else.
-                    if (picture != null) picture.Send(m);
                 }
                 pipe.Dispose();
             }) { IsBackground = true }.Start();
@@ -957,81 +1056,151 @@ namespace PortalRemoteUnlock
         }
     }
 
-    class SetupWindow : Form
+    static class Look
     {
-        static readonly Color Red = Color.FromArgb(255, 70, 70);
-        string secret;
+        public static readonly Color Red = Color.FromArgb(255, 70, 70);
 
-        public SetupWindow()
+        public static void Dress(Form form, int height)
         {
-            Text = "Portal Remote Unlock";
-            ClientSize = new Size(460, 300);
-            FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
-            StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Color.Black;
-            ForeColor = Color.White;
-            Font = new Font("Arial", 9, FontStyle.Bold);
-            AutoScaleDimensions = new SizeF(96, 96);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            Draw();
+            form.Text = "Portal Remote Unlock";
+            form.ClientSize = new Size(460, height);
+            form.FormBorderStyle = FormBorderStyle.FixedSingle;
+            form.MaximizeBox = false;
+            form.MinimizeBox = false;
+            form.StartPosition = FormStartPosition.CenterScreen;
+            form.BackColor = Color.Black;
+            form.ForeColor = Color.White;
+            form.Font = new Font("Arial", 9, FontStyle.Bold);
+            form.AutoScaleDimensions = new SizeF(96, 96);
+            form.AutoScaleMode = AutoScaleMode.Dpi;
         }
-
-        Label Line(string text, int y, float size, Color colour)
+        public static Label Line(Form form, string text, int y, float size, Color colour)
         {
             var label = new Label { Text = text, Bounds = new Rectangle(20, y, 420, 30), TextAlign = ContentAlignment.MiddleCenter, ForeColor = colour, Font = new Font("Arial", size, FontStyle.Bold) };
-            Controls.Add(label);
+            form.Controls.Add(label);
             return label;
         }
-        Button Press(string text, Rectangle bounds, Color colour, Action action)
+        public static Button Press(Form form, string text, Rectangle bounds, Color colour, Action action)
         {
             var button = new Button { Text = text, Bounds = bounds, FlatStyle = FlatStyle.Flat, ForeColor = colour, BackColor = Color.Black };
             button.FlatAppearance.BorderColor = colour;
             button.Click += (s, e) =>
             {
-                UseWaitCursor = true;
                 try { action(); }
-                catch (Exception error) { MessageBox.Show(this, error.Message, Text); }
-                UseWaitCursor = false;
+                catch (Exception error) { MessageBox.Show(form, error.Message, form.Text); }
             };
-            Controls.Add(button);
+            form.Controls.Add(button);
             return button;
+        }
+    }
+
+    // The setup key, shown on a screen only administrators can open. Ordinary programs, Portal Remote among
+    // them, can neither picture it nor read it from there.
+    static class KeyScreen
+    {
+        public static void Show(string secret, string pictureTo)
+        {
+            var security = new Native.SECURITY_ATTRIBUTES();
+            security.length = Marshal.SizeOf(typeof(Native.SECURITY_ATTRIBUTES));
+            if (!Native.ConvertStringSecurityDescriptorToSecurityDescriptor("D:P(A;;GA;;;SY)(A;;GA;;;BA)", 1, out security.descriptor, IntPtr.Zero)) throw new Win32Exception();
+            var before = Native.OpenInputDesktop(0, false, Native.DesktopAccess);
+            if (before == IntPtr.Zero) throw new Win32Exception();
+            var desktop = Native.CreateDesktop("PortalRemoteUnlock-" + Guid.NewGuid().ToString("N"), IntPtr.Zero, IntPtr.Zero, 0, Native.DesktopAccess, ref security);
+            if (desktop == IntPtr.Zero) throw new Win32Exception();
+            Exception failed = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    if (!Native.SetThreadDesktop(desktop)) throw new Win32Exception();
+                    using (var form = Make(secret, pictureTo))
+                    {
+                        if (!Native.SwitchDesktop(desktop)) throw new Win32Exception();
+                        Application.Run(form);
+                    }
+                }
+                catch (Exception error) { failed = error; }
+                finally { Native.SwitchDesktop(before); }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            Native.CloseDesktop(desktop);
+            Native.CloseDesktop(before);
+            if (failed != null) throw failed;
+        }
+
+        static Form Make(string secret, string pictureTo)
+        {
+            var form = new Form();
+            Look.Dress(form, 330);
+            form.TopMost = true;
+            Look.Line(form, "S E T U P   K E Y", 18, 11, Color.White);
+            // A label, which cannot be selected or copied.
+            var groups = System.Text.RegularExpressions.Regex.Replace(secret, "(.{4})", "$1 ").Trim();
+            var key = Look.Line(form, groups.Substring(0, 19) + "\n" + groups.Substring(20), 62, 16, Color.White);
+            key.Font = new Font("Consolas", 16);
+            key.Height = 66;
+            Look.Line(form, "CODE", 140, 8, Color.Gray);
+            var code = new TextBox { MaxLength = 6, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.Black, ForeColor = Color.White, Font = new Font("Consolas", 16), TextAlign = HorizontalAlignment.Center, Bounds = new Rectangle(150, 176, 160, 34) };
+            form.Controls.Add(code);
+            var result = Look.Line(form, "", 282, 9, Look.Red);
+            form.AcceptButton = Look.Press(form, "CONFIRM", new Rectangle(70, 228, 150, 40), Color.White, () =>
+            {
+                if (Totp.Match(secret, code.Text.Trim(), -1) < 0) { result.Text = "WRONG CODE"; return; }
+                form.Close();
+            });
+            Look.Press(form, "CLOSE", new Rectangle(240, 228, 150, 40), Color.Gray, form.Close);
+            if (pictureTo != null)
+            {
+                var timer = new System.Windows.Forms.Timer { Interval = 2500 };
+                timer.Tick += (s, e) =>
+                {
+                    timer.Stop();
+                    try
+                    {
+                        using (var picture = new Bitmap(form.Width, form.Height))
+                        {
+                            using (var drawing = Graphics.FromImage(picture)) drawing.CopyFromScreen(form.Location, Point.Empty, form.Size);
+                            picture.Save(pictureTo, ImageFormat.Png);
+                        }
+                    }
+                    finally { form.Close(); }
+                };
+                form.Shown += (s, e) => timer.Start();
+            }
+            return form;
+        }
+    }
+
+    class SetupWindow : Form
+    {
+        public SetupWindow()
+        {
+            Look.Dress(this, 260);
+            Draw();
+        }
+
+        void NewKey()
+        {
+            KeyScreen.Show(Setup.Install(Setup.SessionAccount()), null);
+            Draw();
         }
 
         void Draw()
         {
             Controls.Clear();
-            Line("P O R T A L   R E M O T E   U N L O C K", 16, 11, Color.White);
-            if (secret != null)
+            Look.Line(this, "P O R T A L   R E M O T E   U N L O C K", 16, 11, Color.White);
+            if (Setup.Installed)
             {
-                Line("SETUP KEY", 62, 8, Color.Gray);
-                var key = new TextBox
-                {
-                    Text = System.Text.RegularExpressions.Regex.Replace(secret, "(.{4})", "$1 ").Trim(), ReadOnly = true, BorderStyle = BorderStyle.FixedSingle,
-                    BackColor = Color.Black, ForeColor = Color.White, Font = new Font("Consolas", 12), TextAlign = HorizontalAlignment.Center, Bounds = new Rectangle(20, 94, 420, 28)
-                };
-                Controls.Add(key);
-                Line("CODE", 136, 8, Color.Gray);
-                var code = new TextBox { MaxLength = 6, BorderStyle = BorderStyle.FixedSingle, BackColor = Color.Black, ForeColor = Color.White, Font = new Font("Consolas", 16), TextAlign = HorizontalAlignment.Center, Bounds = new Rectangle(150, 168, 160, 34) };
-                Controls.Add(code);
-                var result = Line("", 250, 9, Red);
-                AcceptButton = Press("CONFIRM", new Rectangle(150, 212, 160, 36), Color.White, () =>
-                {
-                    if (Totp.Match(secret, code.Text.Trim(), -1) < 0) { result.Text = "WRONG CODE"; return; }
-                    secret = null;
-                    Draw();
-                });
-            }
-            else if (Setup.Installed)
-            {
-                Line("ON", 100, 20, Color.White);
-                Press("NEW KEY", new Rectangle(70, 180, 150, 40), Color.White, () => { secret = Setup.Install(Setup.SessionAccount()); Draw(); });
-                Press("REMOVE", new Rectangle(240, 180, 150, 40), Red, () => { Setup.Remove(); Close(); });
+                Look.Line(this, "ON", 90, 20, Color.White).Height = 40;
+                Look.Press(this, "NEW KEY", new Rectangle(70, 170, 150, 40), Color.White, NewKey);
+                Look.Press(this, "REMOVE", new Rectangle(240, 170, 150, 40), Look.Red, () => { Setup.Remove(); Close(); });
             }
             else
             {
-                Line("OFF", 100, 20, Color.Gray);
-                Press("INSTALL", new Rectangle(150, 180, 160, 40), Color.White, () => { secret = Setup.Install(Setup.SessionAccount()); Draw(); });
+                Look.Line(this, "OFF", 90, 20, Color.Gray).Height = 40;
+                Look.Press(this, "INSTALL", new Rectangle(150, 170, 160, 40), Color.White, NewKey);
             }
         }
     }
@@ -1058,6 +1227,8 @@ namespace PortalRemoteUnlock
                     return Totp.At(secret, 1) == "287082" && Totp.At(secret, 37037036) == "081804" && Totp.Match(secret, "000000x", -1) < 0 ? 0 : 1;
                 }
                 if (!Administrator) return 2;
+                // For the build's own check of the setup screen: a made-up key, pictured and closed.
+                if (job == "--preview" && args.Length > 1) { Native.SetProcessDPIAware(); KeyScreen.Show(Totp.NewSecret(), args[1]); return 0; }
                 if (job == "--install-quiet") { Console.WriteLine(Setup.Install(args.Length > 1 ? args[1] : Setup.SessionAccount())); return 0; }
                 if (job == "--remove-quiet") { Setup.Remove(); return 0; }
                 Application.EnableVisualStyles();

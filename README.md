@@ -73,6 +73,8 @@ An optional add-on, **PortalRemoteUnlock.exe**, lets a signed-in device see and 
 
 - It is a Windows service with full rights. It listens only to your Windows account on this PC, pictures and types only on the lock screen and administrator prompts, and keeps its key where ordinary programs cannot read it.
 - While in use, the lock screen shows who is connected, with a Disconnect button.
+- **Entering a code trusts everything running under your Windows account at that moment.** The code and your clicks pass through the Portal Remote app, so malware already on the PC could ride along with them and gain administrator rights.
+- Download it fresh and run it straight away: it is not signed.
 - A code lasts until the screen is unlocked or the prompt is answered, or 2 minutes without input, or 10 minutes.
 - It does not update itself. It cannot help after a restart, before you have signed in to Windows.
 
