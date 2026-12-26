@@ -13,9 +13,11 @@ const { presence } = require('../../src/core/presence');
 
 const { app, BrowserWindow, ipcMain, session, nativeImage, clipboard } = electron;
 app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion');
-// Test machines have no graphics card; this lets the enlarging run there.
-app.commandLine.appendSwitch('enable-unsafe-swiftshader');
-app.commandLine.appendSwitch('use-angle', 'swiftshader');
+// The Linux test machine has no graphics card; this lets the enlarging run there.
+if (process.platform === 'linux') {
+  app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+  app.commandLine.appendSwitch('use-angle', 'swiftshader');
+}
 app.on('window-all-closed', () => {});
 
 const shots = process.argv.slice(2).find((a) => !a.startsWith('-') && !a.endsWith('main.js'));
@@ -171,7 +173,9 @@ app.whenReady().then(async () => {
     // Something new on the PC's screen: the old picture there goes away.
     const cover = new BrowserWindow({ x: 0, y: 0, width: 500, height: 400, frame: false, backgroundColor: '#ff0000', alwaysOnTop: true, focusable: false });
     const corner = () => run(viewer, '(()=>{const c=document.querySelector("#sharp");const d=c.getContext("2d").getImageData(200,200,1,1).data;return d[3]?(d[0]>200&&d[1]<60?"red":"other"):"clear"})()');
-    await until('old picture taken back or renewed', async () => (await corner()) !== 'other', 8000);
+    const seen = () => run(viewer, 'JSON.stringify([...document.querySelector("#sharp").getContext("2d").getImageData(200,200,1,1).data, document.querySelector("#sharp").width, document.querySelector("video").videoWidth])');
+    await until('old picture taken back or renewed', async () => (await corner()) !== 'other', 8000)
+      .catch(async (e) => { console.log('at that point:', await seen(), JSON.stringify(cover.getBounds())); throw e; });
     await until('new content sent exactly', async () => (await corner()) === 'red', 15000);
     cover.destroy();
     await until('and taken back again', async () => (await corner()) !== 'red', 8000);
