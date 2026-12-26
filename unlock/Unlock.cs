@@ -773,7 +773,7 @@ namespace PortalRemoteUnlock
             var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 65536, 1 << 20, security);
             var process = Launch(session, "\"" + Application.ExecutablePath + "\" --agent " + name);
             var connecting = pipe.BeginWaitForConnection(null, null);
-            if (!connecting.AsyncWaitHandle.WaitOne(10000)) { pipe.Dispose(); process.Kill(); throw new TimeoutException("The helper did not start"); }
+            if (!connecting.AsyncWaitHandle.WaitOne(10000)) { pipe.Dispose(); process.Kill(); throw new System.TimeoutException("The helper did not start"); }
             pipe.EndWaitForConnection(connecting);
             var channel = new Channel(pipe);
             lock (gate) { helper = process; agent = channel; helperSession = session; }
