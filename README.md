@@ -35,7 +35,7 @@ A browser remembers a device separately for each address. To use an approved dev
 
 Signing in opens a home page, not the screen. The PC shows you as connected while it is open. From there: a still picture of the screen, **Control screen**, processor, memory and disk, media and volume keys, Lock, Sleep, Restart and Shut down (press twice), files and clipboard.
 
-Files go to and from `Downloads\Portal Remote` on the PC, up to 4 GB each. Nothing else on the PC is reachable that way. After Sleep, Restart or Shut down the PC can't be reached until it is awake and signed in to Windows again, and a locked PC can't be unlocked from here.
+Files go to and from `Downloads\Portal Remote` on the PC, up to 4 GB each. Nothing else on the PC is reachable that way. After Sleep, Restart or Shut down the PC can't be reached until it is awake and signed in to Windows again. Unlocking a locked PC needs the [add-on](#lock-screen-and-administrator-prompts).
 
 ## Picture and sound
 
@@ -57,6 +57,8 @@ The **Disconnect** button in the PC app logs the device out. Clicked through the
 | Scroll | slide two fingers | slide two fingers |
 | Zoom | pinch | pinch |
 
+**Game mouse** (computer only) locks the pointer to the picture. Press Esc to release it.
+
 While zoomed in, sliding two fingers moves the view. The zoom stays until you press Fit or switch screens.
 
 **Buttons** shows Left, Hold, scroll, Fit and Right on the screen of a phone or tablet. Left and Right stay down while touched; Hold keeps the left button down until pressed again.
@@ -65,11 +67,27 @@ While zoomed in, sliding two fingers moves the view. The zoom stays until you pr
 
 The home page lists the windows open on the PC, to switch to or close, and the programs in its Start menu and on its desktop, to start or pin. Microsoft Store apps without a shortcut are not listed.
 
-**Game mouse** (computer only) locks the pointer to the picture. Press Esc to release it.
-
 ## Lock screen and administrator prompts
 
-An optional add-on, **PortalRemoteUnlock.exe**, lets a signed-in device see and use them. Install it on the PC (Settings, Lock screen, Add), which needs administrator approval, and type its setup key into your authenticator app as a second entry. When the PC is locked or asks for administrator approval, the other device is asked for that entry's code.
+An optional add-on, **PortalRemoteUnlock.exe**, lets a signed-in device see and use them.
+
+### Set it up, at the PC
+
+1. In Portal Remote, with no device connected, open **Settings** and press **Add** next to **Lock screen**. This downloads `PortalRemoteUnlock.exe`.
+2. Open it straight away and approve the administrator prompt. If Windows shows "Windows protected your PC", choose **More info**, then **Run anyway**.
+3. Press **Install**.
+4. In your authenticator app, add a new entry by typing in the setup key (usually **Enter a setup key**, time based).
+5. Type the code the new entry shows and press **Confirm**.
+
+### Use it
+
+1. Sign in on your phone or other computer and press **Control screen**.
+2. When the PC is locked or asks for administrator approval, type the code from the **new** entry and press **Unlock**.
+3. Type your password or PIN, or answer the prompt.
+
+To remove it, or to get a new setup key, press **Manage** next to **Lock screen**.
+
+### What to know
 
 - It is a Windows service with full rights. It listens only to your Windows account on this PC, pictures and types only on the lock screen and administrator prompts, and keeps its key where ordinary programs cannot read it.
 - While in use, the lock screen shows who is connected, with a Disconnect button.
