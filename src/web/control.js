@@ -1,5 +1,5 @@
 // Mouse, keyboard and touch on this device, turned into messages for the PC.
-function control({ stage, video, still, typing, send, options }) {
+function control({ stage, video, typing, send, options }) {
   const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
   const view = { zoom: 1, x: 0, y: 0 };
   const latched = new Set();
@@ -9,10 +9,8 @@ function control({ stage, video, still, typing, send, options }) {
 
   // Where a point on this screen falls on the PC's screen, from 0 to 1. The picture has black bars around it.
   function at(clientX, clientY) {
-    // The lock screen arrives as still pictures, shown in place of the video.
-    const shown = still && !still.hidden ? still : video;
-    const r = shown.getBoundingClientRect();
-    const vw = shown.videoWidth || shown.naturalWidth || 16, vh = shown.videoHeight || shown.naturalHeight || 9;
+    const r = video.getBoundingClientRect();
+    const vw = video.videoWidth || 16, vh = video.videoHeight || 9;
     const scale = Math.min(r.width / vw, r.height / vh);
     const w = vw * scale, h = vh * scale;
     return { x: clamp((clientX - r.left - (r.width - w) / 2) / w, 0, 1), y: clamp((clientY - r.top - (r.height - h) / 2) / h, 0, 1) };
@@ -78,9 +76,7 @@ function control({ stage, video, still, typing, send, options }) {
     const r = stage.getBoundingClientRect();
     view.x = clamp(view.x, r.width * (1 - view.zoom), 0);
     view.y = clamp(view.y, r.height * (1 - view.zoom), 0);
-    const transform = view.zoom > 1 ? `translate(${view.x}px,${view.y}px) scale(${view.zoom})` : '';
-    video.style.transform = transform;
-    if (still) still.style.transform = transform;
+    video.style.transform = view.zoom > 1 ? `translate(${view.x}px,${view.y}px) scale(${view.zoom})` : '';
     onState();
   }
   // Turning the phone changes the room there is; the zoom stays.

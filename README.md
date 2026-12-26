@@ -10,8 +10,6 @@ If Windows shows "Windows protected your PC", choose **More info**, then **Run a
 
 ## First time
 
-The app's **Guide** page walks through connecting a device, using it away from home and setting up the lock screen add-on.
-
 1. Set a password (12 characters or more).
 2. Scan the code with an authenticator app and type the number it shows.
 3. On the other device, open the **Home** address. The browser warns once, because the certificate is made on your PC: choose **Advanced**, then continue. The fingerprint in the browser should match the one in the app.
@@ -37,7 +35,7 @@ A browser remembers a device separately for each address. To use an approved dev
 
 Signing in opens a home page, not the screen. The PC shows you as connected while it is open. From there: a still picture of the screen, **Control screen**, processor, memory and disk, media and volume keys, Lock, Sleep, Restart and Shut down (press twice), files and clipboard.
 
-Files go to and from `Downloads\Portal Remote` on the PC, up to 4 GB each. Nothing else on the PC is reachable that way. After Sleep, Restart or Shut down the PC can't be reached until it is awake and signed in to Windows again. Unlocking a locked PC needs the [add-on](#lock-screen-and-administrator-prompts).
+Files go to and from `Downloads\Portal Remote` on the PC, up to 4 GB each. Nothing else on the PC is reachable that way. After Sleep, Restart or Shut down the PC can't be reached until it is awake and signed in to Windows again, and a locked PC can't be unlocked from here.
 
 ## Picture and sound
 
@@ -59,8 +57,6 @@ The **Disconnect** button in the PC app logs the device out. Clicked through the
 | Scroll | slide two fingers | slide two fingers |
 | Zoom | pinch | pinch |
 
-**Game mouse** (computer only) locks the pointer to the picture. Press Esc to release it.
-
 While zoomed in, sliding two fingers moves the view. The zoom stays until you press Fit or switch screens.
 
 **Buttons** shows Left, Hold, scroll, Fit and Right on the screen of a phone or tablet. Left and Right stay down while touched; Hold keeps the left button down until pressed again.
@@ -69,39 +65,11 @@ While zoomed in, sliding two fingers moves the view. The zoom stays until you pr
 
 The home page lists the windows open on the PC, to switch to or close, and the programs in its Start menu and on its desktop, to start or pin. Microsoft Store apps without a shortcut are not listed.
 
-## Lock screen and administrator prompts
-
-An optional add-on, **PortalRemoteUnlock.exe**, lets a signed-in device see and use them.
-
-### Set it up, at the PC
-
-1. In Portal Remote, with no device connected, open **Settings** and press **Add** next to **Lock screen**. This downloads `PortalRemoteUnlock.exe`.
-2. Open it straight away and approve the administrator prompt. If Windows shows "Windows protected your PC", choose **More info**, then **Run anyway**.
-3. Press **Install**.
-4. In your authenticator app, add a new entry by typing in the setup key (usually **Enter a setup key**, time based).
-5. Type the code the new entry shows and press **Confirm**.
-
-### Use it
-
-1. Sign in on your phone or other computer and press **Control screen**.
-2. When the PC is locked or asks for administrator approval, type the code from the **new** entry and press **Unlock**.
-3. Type your password or PIN, or answer the prompt.
-
-To remove it, or to get a new setup key, press **Manage** next to **Lock screen**.
-
-### What to know
-
-- It is a Windows service with full rights. It listens only to your Windows account on this PC, pictures and types only on the lock screen and administrator prompts, and keeps its key where ordinary programs cannot read it.
-- While in use, the lock screen shows who is connected, with a Disconnect button.
-- **Entering a code trusts everything running under your Windows account at that moment.** The code and your clicks pass through the Portal Remote app, so malware already on the PC could ride along with them and gain administrator rights.
-- Download it fresh and run it straight away: it is not signed.
-- A code lasts until the screen is unlocked or the prompt is answered, or 2 minutes without input, or 10 minutes.
-- It does not update itself. It cannot help after a restart, before you have signed in to Windows.
+**Game mouse** (computer only) locks the pointer to the picture. Press Esc to release it.
 
 ## Limits
 
-- Without the add-on the lock screen and administrator prompts cannot be seen or controlled. Programs run as administrator ignore remote input.
-- After a restart, somebody has to sign in at the PC.
+- The Windows lock screen, sign-in screen and administrator prompts cannot be seen or controlled, and programs run as administrator ignore remote input.
 - Ctrl+Alt+Del cannot be sent.
 
 ## Build

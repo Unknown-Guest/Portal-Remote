@@ -85,11 +85,3 @@ test('a certificate is replaced while there are days left on it', () => {
   assert.ok(due(null) && due({ until: Date.now() + 86400000 }));
   assert.ok(!due({ until: Date.now() + 5 * 86400000 }));
 });
-
-test('the lock screen add-on gets only input, with keys as scan codes', () => {
-  const { translate } = require('../src/core/unlock');
-  assert.deepStrictEqual(translate({ t: 'kd', code: 'Enter' }), [{ t: 'key', scan: 0x1c, down: true }]);
-  assert.deepStrictEqual(translate({ t: 'kd', code: '__proto__' }), []);
-  assert.deepStrictEqual(translate({ t: 'text', s: 'a\n' }), [{ t: 'text', s: 'a' }, { t: 'key', scan: 0x1c, down: true }, { t: 'key', scan: 0x1c, down: false }]);
-  assert.deepStrictEqual(translate({ t: 'unlock', code: '123456' }), []);
-});

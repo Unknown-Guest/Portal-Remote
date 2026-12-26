@@ -16,7 +16,6 @@ const PATHS = {
   overview: 'M4 4h16v16H4zM8 8h8v8H8z', devices: 'M3 5h13v10H3zM7 19h5M9.500 15v4M18 9h3v11h-3z', activity: 'M3 12h4l3-8 4 16 3-8h4', sliders: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6h4V4zM6 14v6h4v-6z',
   logout: 'M10 4H4v16h6M16 8l4 4-4 4M20 12H9',
   pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v7', more: 'M5 12h.01M12 12h.01M19 12h.01', apps: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
-  guide: 'M12 6c-2-1.500-5-2-8-1v13c3-1 6-.5 8 1 2-1.500 5-2 8-1V5c-3-1-6-.5-8 1zM12 6v13',
   signin: 'M14 4h6v16h-6M8 8l4 4-4 4M12 12H3',
 };
 function icon(name) {

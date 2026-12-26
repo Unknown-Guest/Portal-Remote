@@ -66,7 +66,7 @@ async function setup() {
     return;
   }
   enrol ||= await call('authenticatorStart');
-  main.replaceChildren(el('div', { className: 'setup' }, authenticatorForm(() => { tab = 'guide'; return draw(true); })));
+  main.replaceChildren(el('div', { className: 'setup' }, authenticatorForm(() => draw(true))));
 }
 
 // --- the normal pages ---
@@ -95,12 +95,6 @@ function address(label, url, code, ...below) {
       : el('div', { className: 'empty' }, 'Off'),
     ...below);
 }
-// One step of a guide. A finished one shows a tick in place of its number.
-function step(n, text, done, ...side) {
-  return el('div', { className: `item step${done ? ' done' : ''}` }, el('span', { className: 'num' }, done ? icon('check') : String(n)), el('div', { className: 'grow' }, ...[text].flat()), ...side);
-}
-const value = (text) => el('div', { className: 'value' }, text);
-
 const PAGES = {
   overview() {
     const s = state;
@@ -109,31 +103,6 @@ const PAGES = {
       ...s.forward.map((port) => el('div', { className: 'forward' }, el('span', {}, port), el('span', {}, s.lanIp))),
       btn('refresh', 'Try again', async () => { await call('retry'); await draw(true); }, { disabled: !!s.connected })] : [];
     return [status(), el('div', { className: 'grid' }, address('Home', s.home, s.qr.home), address('Away', s.away, s.qr.away, ...byHand))];
-  },
-  guide() {
-    const s = state;
-    const busy = !!s.connected;
-    const paired = s.devices.length > 0;
-    const copy = (url) => (url ? btn('link', 'Copy', () => call('copy', url)) : null);
-    return [
-      card('devices', 'Connect a device',
-        step(1, ['Open on your phone or other computer', s.home ? value(s.home) : value('Turn on Reachable first')], paired, copy(s.home)),
-        step(2, 'Browser warning: Advanced, then Continue', paired),
-        step(3, 'Sign in with your password and authenticator code', paired),
-        step(4, 'Press Allow on this PC', paired)),
-      card('link', 'Away from home',
-        step(1, 'Turn on Outside your network', !!s.away, toggle(s.outside, (outside) => save({ outside }), 'Outside your network', busy)),
-        step(2, s.routerError ? ['In your router, turn on UPnP or forward to this PC', value(s.lanIp), ...s.forward.map(value)] : 'Router opens the ports', !!s.away && !s.routerError,
-          s.outside && s.routerError ? btn('refresh', 'Try again', async () => { await call('retry'); await draw(true); }, { disabled: busy }) : null),
-        step(3, ['On mobile data, open', value(s.away || 'Shown after step 1')], false, copy(s.away))),
-      card('lock', 'Lock screen and admin pop-ups',
-        step(1, 'Download PortalRemoteUnlock.exe', s.addon, btn(s.addon ? 'sliders' : 'download', s.addon ? 'Manage' : 'Download', () => call('addon'), { disabled: busy })),
-        step(2, 'Open it and choose Yes. If Windows blocks it: More info, then Run anyway', s.addon),
-        step(3, 'Press Install', s.addon),
-        step(4, 'In your authenticator app, add a new entry with the setup key', s.addon),
-        step(5, 'Type the new code and press Confirm', s.addon),
-        step(6, 'When the PC is locked, type that code on your device and press Unlock', false)),
-    ];
   },
   devices() {
     const busy = !!state.connected;
@@ -162,13 +131,12 @@ const PAGES = {
       card('key', 'Security',
         item('Password', null, btn('key', 'Change', () => changePassword(), { disabled: busy })),
         item('Authenticator', null, btn('refresh', 'Replace', () => changeAuthenticator(), { disabled: busy })),
-        item('Lock screen', s.addon ? 'On' : 'Off', btn(s.addon ? 'sliders' : 'download', s.addon ? 'Manage' : 'Add', () => call('addon'), { disabled: busy })),
         item('Version', `${s.update.version}${s.update.status ? ` \u00b7 ${s.update.status}` : ''}`,
           s.update.ready ? btn('refresh', 'Restart and update', () => call('updateInstall'), { disabled: busy }) : btn('refresh', 'Check', async () => { await call('updateCheck'); await draw(true); }))),
     ];
   },
 };
-const TABS = [['overview', 'Overview', 'overview'], ['guide', 'Guide', 'guide'], ['devices', 'Devices', 'devices'], ['activity', 'Activity', 'activity'], ['settings', 'Settings', 'sliders']];
+const TABS = [['overview', 'Overview', 'overview'], ['devices', 'Devices', 'devices'], ['activity', 'Activity', 'activity'], ['settings', 'Settings', 'sliders']];
 function home() {
   const nav = $('#nav');
   nav.hidden = false;

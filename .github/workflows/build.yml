@@ -100,29 +100,10 @@ jobs:
           Stop-Process $server
           if ($have -notlike "$want*") { throw "Still on version $have, expected $want" }
           Write-Host "Updated from 0.0.1 to $have"
-      - name: Build the lock screen add-on
-        shell: pwsh
-        run: |
-          ./unlock/build.ps1 -Out dist
-          $test = Start-Process dist\PortalRemoteUnlock.exe -ArgumentList '--selftest' -Wait -PassThru
-          if ($test.ExitCode -ne 0) { throw 'The codes are wrong' }
-          # The setup screen: shown on its own desktop, pictured, and closed.
-          New-Item -ItemType Directory -Force unlock-screens | Out-Null
-          $png = "$PWD\unlock-screens\setup.png"
-          $shot = Start-Process dist\PortalRemoteUnlock.exe -ArgumentList '--preview', "`"$png`"" -PassThru
-          if (-not $shot.WaitForExit(30000)) { $shot.Kill(); throw 'The setup screen did not close' }
-          if ($shot.ExitCode -ne 0 -or -not (Test-Path $png)) { throw "The setup screen failed (code $($shot.ExitCode))" }
-          Write-Host "PICTURE setup $([Convert]::ToBase64String([IO.File]::ReadAllBytes($png)))"
-      # Last, because it leaves the machine locked and unlocked again.
-      - name: Try the add-on on a real lock screen
-        shell: pwsh
-        timeout-minutes: 5
-        run: node scripts/unlock-check.js unlock-screens dist\PortalRemoteUnlock.exe
       - uses: actions/upload-artifact@v4
         with:
           name: PortalRemoteSetup
           path: |
-            dist/PortalRemoteUnlock.exe
             dist/PortalRemoteSetup.exe
             dist/PortalRemoteSetup.exe.blockmap
             dist/latest.yml
@@ -144,7 +125,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v${{ needs.windows.outputs.version }}"
-          files="PortalRemoteSetup.exe PortalRemoteSetup.exe.blockmap latest.yml PortalRemoteUnlock.exe"
+          files="PortalRemoteSetup.exe PortalRemoteSetup.exe.blockmap latest.yml"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" $files --clobber
           else

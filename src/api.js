@@ -3,7 +3,7 @@
 const ALWAYS = new Set(['state', 'disconnect', 'copy', 'folder']);
 const codes = new Map(); // the same address is only drawn once
 
-module.exports = ({ host, updates, QRCode, copy, openFolder, startup, install, addon }) => {
+module.exports = ({ host, updates, QRCode, copy, openFolder, startup, install }) => {
   const actions = {
     state: async () => {
       const state = host.state();
@@ -39,7 +39,6 @@ module.exports = ({ host, updates, QRCode, copy, openFolder, startup, install, a
     removeDevice: (id) => { host.auth.removeDevice(id); host.emit('change'); },
     settings: (settings) => host.set(settings),
     startup: (on) => startup.set(!!on),
-    addon: () => addon(),
     updateCheck: () => updates.check(),
     updateInstall: () => { if (updates.get().ready) install(); },
   };
