@@ -4,7 +4,7 @@ let pc, sender, track, quality, n = 0, waiting = [], still = null;
 // Exact pictures of still parts are for reading; games, and a chosen lower resolution, do without.
 function sharpen() {
   const wanted = exactly(quality);
-  if (wanted && !still && track) still = watchStill(track, (m) => main.send({ ...m, n }));
+  if (wanted && !still && track) still = watchStill(track, (m) => main.send({ ...m, n }), quality.away);
   else if (!wanted && still) {
     still.stop();
     still = null;
@@ -89,11 +89,25 @@ async function start(generation, wanted) {
   }
 }
 
+// What the PC's side of the video is costing, for the numbers shown on the other device.
+let before = null;
+setInterval(async () => {
+  if (!sender || pc.connectionState !== 'connected') return;
+  const report = await sender.getStats().catch(() => null);
+  const now = [...(report?.values() || [])].find((s) => s.type === 'outbound-rtp');
+  if (!now) return;
+  const per = (total, count) => (before && before.id === now.id && now[count] > before[count] ? Math.round(((now[total] - before[total]) / (now[count] - before[count])) * 1000) : null);
+  const stats = { encoder: String(now.encoderImplementation || ''), encode: per('totalEncodeTime', 'framesEncoded'), queue: per('totalPacketSendDelay', 'packetsSent'), held: String(now.qualityLimitationReason || 'none') };
+  before = now;
+  main.send({ t: 'pc-stats', ...stats, n });
+}, 2000);
+
 main.on(async (m) => {
   try {
     if (m.t === 'quality') { quality = { ...m.quality, sound: quality.sound, away: quality.away }; sharpen(); await tune(); }
     else if (m.t === 'still-ok') still?.received();
     else if (m.t === 'still-later') still?.later(m.rects);
+    else if (m.t === 'still-sent') still?.sent(m.bytes);
     else if (m.t === 'answer' && pc) {
       await pc.setRemoteDescription({ type: 'answer', sdp: boost(m.sdp) });
       for (const c of waiting.splice(0)) await pc.addIceCandidate(c).catch(() => {});

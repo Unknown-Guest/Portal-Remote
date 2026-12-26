@@ -22,15 +22,18 @@ const options = { trackpad: store('trackpad') === '1', game: false };
 let mouseButtons = touch && store('buttons') !== '0';
 
 // Picture and sound, remembered on this device.
-const PRESETS = { sharp: { height: 0, mbps: 40 }, balanced: { height: 0, mbps: 25 }, smooth: { height: 1080, mbps: 20 } };
-const quality = { preset: 'sharp', height: 0, fps: 60, mbps: 40, sound: true, speakers: true, sharpen: true };
+const PRESETS = { sharp: { height: 0, mbps: 20 }, balanced: { height: 0, mbps: 15 }, smooth: { height: 1080, mbps: 15 } };
+const quality = { preset: 'sharp', height: 0, fps: 60, mbps: 20, sound: true, speakers: true, sharpen: true };
 try { Object.assign(quality, JSON.parse(store('quality') || '{}')); } catch { /* start fresh */ }
+// The speeds the modes used to start with were high enough to make the picture fall behind on wifi.
+if (!store('speeds') && quality.mbps === { sharp: 40, balanced: 25, smooth: 20 }[quality.preset]) quality.mbps = PRESETS[quality.preset].mbps;
+store('speeds', '2');
 let muted = store('muted') === '1', ownPointer = store('pointer') === '1', stretch = store('stretch') === '1', cleaner = store('cleaner') !== '0', showStats = store('stats') === '1', panel = '', noSound = false;
 
 let state = {}, heard = 0, ws = null, pc = null, offer = 0, queued = [], monitors = [], monitor = 0, retries = 0, watchdog = 0, poll = 0;
 const send = (m) => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
 let enlarger = null;
-const exact = stills($('#sharp'), () => { fitVideo(); }, () => send({ t: 'sharp-ok' }), () => enlarger?.redraw());
+const exact = stills($('#sharp'), () => { fitVideo(); }, () => send({ t: 'sharp-ok' }), (rect) => enlarger?.redraw(rect));
 enlarger = upscale($('#upscale'), $('#video'), $('#sharp'));
 const controls = control({ stage: $('#stage'), video: $('#video'), over: $('#sharp'), also: $('#upscale'), onPoint: (p) => exact.point(p), typing: $('#typing'), send, options });
 
@@ -110,6 +113,7 @@ function open() {
       if (pc?.remoteDescription) pc.addIceCandidate(m.candidate).catch(() => {});
       else queued.push(m.candidate);
     } else if (m.t === 'monitors') { monitors = m.list; if (m.current !== monitor) controls.fit(); monitor = m.current; controls.release(); drawBar(); fromHome.monitors(); }
+    else if (m.t === 'pc-stats') pcStats = m;
     else if (m.t === 'sharp') { if (view === 'session') exact.draw(m); }
     else if (m.t === 'sharp-gone') exact.gone(m);
     else if (m.t === 'sharp-reset') exact.reset();
@@ -219,7 +223,8 @@ async function answer(m) {
   const inbound = new MediaStream();
   peer.ontrack = (e) => {
     // No buffering: the newest picture matters more than a perfectly even one.
-    if (e.track.kind === 'video') try { e.receiver.jitterBufferTarget = 0; } catch { /* not supported */ }
+    try { e.receiver.jitterBufferTarget = 0; } catch { /* not supported */ }
+    try { e.receiver.playoutDelayHint = 0; } catch { /* not supported */ }
     inbound.addTrack(e.track);
     $('#video').srcObject = inbound;
     play();
@@ -405,7 +410,7 @@ function drawPanel() {
 }
 
 // --- numbers about the connection ---
-let last = null;
+let last = null, pcStats = null;
 setInterval(async () => {
   if (!showStats || !pc) { $('#stats').hidden = true; return; }
   const report = await pc.getStats().catch(() => null);
@@ -417,13 +422,18 @@ setInterval(async () => {
   }
   if (!video) return;
   const before = last && last.id === video.id ? last : null;
-  last = { id: video.id, at: video.timestamp, bytes: video.bytesReceived, frames: video.framesDecoded };
+  last = { id: video.id, at: video.timestamp, bytes: video.bytesReceived, frames: video.framesDecoded, waited: video.jitterBufferDelay, out: video.jitterBufferEmittedCount, decoding: video.totalDecodeTime };
   if (!before) return;
   const seconds = (video.timestamp - before.at) / 1000;
   if (seconds <= 0) return;
   $('#stats').hidden = false;
+  const each = (total, count) => (count > 0 ? Math.round((total / count) * 1000) : null);
+  const buffer = each(video.jitterBufferDelay - before.waited, video.jitterBufferEmittedCount - before.out);
+  const decode = each(video.totalDecodeTime - before.decoding, video.framesDecoded - before.frames);
+  const ms = (name, value) => (value === null || value === undefined ? '' : `${name} ${value} ms`);
+  const pcSide = pcStats ? [ms('Encode', pcStats.encode), ms('Queue', pcStats.queue), pcStats.encoder, pcStats.held && pcStats.held !== 'none' ? `Limited: ${pcStats.held}` : ''] : [];
   $('#stats').textContent = [`${video.frameWidth || 0}\u00d7${video.frameHeight || 0}`, `${Math.round((video.framesDecoded - before.frames) / seconds)} FPS`,
-    `${(((video.bytesReceived - before.bytes) * 8) / seconds / 1e6).toFixed(1)} Mbps`, pair?.currentRoundTripTime !== undefined ? `${Math.round(pair.currentRoundTripTime * 1000)} ms` : ''].filter(Boolean).join(' \u00b7 ');
+    `${(((video.bytesReceived - before.bytes) * 8) / seconds / 1e6).toFixed(1)} Mbps`, pair?.currentRoundTripTime !== undefined ? `Network ${Math.round(pair.currentRoundTripTime * 1000)} ms` : '', ms('Buffer', buffer), ms('Decode', decode), ...pcSide].filter(Boolean).join(' \u00b7 ');
 }, 1000);
 async function fullscreen() {
   if (document.fullscreenElement) return document.exitFullscreen();

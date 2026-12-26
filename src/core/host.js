@@ -282,6 +282,7 @@ class Host extends EventEmitter {
   atHome() { return !this.server.live || isHome(this.server.live.ip); }
   stopCapture() {
     this.generation++;
+    this.grab = null;
     this.capture?.destroy();
     this.capture = null;
   }
@@ -294,9 +295,16 @@ class Host extends EventEmitter {
     const busy = () => Date.now() - this.typedAt < 400;
     if (busy()) return this.toCapture({ t: 'still-later', rects });
     try {
-      const sources = await this.electron.desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width, height } });
       const display = this.displays()[this.monitor];
-      const image = (sources.find((s) => s.display_id === String(display?.id)) || sources[this.monitor] || sources[0])?.thumbnail;
+      // Grabbing the screen is slow, so batches close together share one grab. Every part asked for has held still
+      // for longer than a grab is kept.
+      const key = `${n} ${width} ${height}`;
+      if (this.grab?.key !== key || Date.now() - this.grab.at > 250) {
+        const at = Date.now();
+        const sources = await this.electron.desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width, height } });
+        this.grab = { key, at, image: (sources.find((s) => s.display_id === String(display?.id)) || sources[this.monitor] || sources[0])?.thumbnail };
+      }
+      const { image } = this.grab;
       if (n !== this.generation) return;
       const size = image.getSize();
       // A grab of another size would not line up with the video.
@@ -313,13 +321,16 @@ class Host extends EventEmitter {
       }
     } catch { /* the video alone carries on */ }
     if (n !== this.generation) return;
-    if (tiles.length) this.server.send({ t: 'sharp', width, height, tiles });
-    else this.toCapture({ t: 'still-ok' });
+    if (tiles.length) {
+      this.server.send({ t: 'sharp', width, height, tiles });
+      this.toCapture({ t: 'still-sent', bytes: tiles.reduce((sum, t) => sum + t.src.length, 0) });
+    } else this.toCapture({ t: 'still-ok' });
   }
   fromCapture(m) {
     if (m.t === 'still') return this.sharpen(m);
     if (m.t === 'still-gone') return this.server.send({ t: 'sharp-gone', width: m.width, height: m.height, rects: m.rects });
     if (m.t === 'still-reset') return this.server.send({ t: 'sharp-reset' });
+    if (m.t === 'pc-stats') return this.server.send({ t: 'pc-stats', encoder: m.encoder, encode: m.encode, queue: m.queue, held: m.held });
     if (m.t === 'offer') return this.server.send({ t: 'offer', sdp: m.sdp, n: m.n });
     if (m.t === 'ice') {
       this.server.send({ t: 'ice', candidate: m.candidate, n: m.n });

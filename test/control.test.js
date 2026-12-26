@@ -75,7 +75,7 @@ test('a router that refuses one port gets the others closed again', async () => 
 test('picture settings from the other device stay within limits', () => {
   const { clean, restarts } = require('../src/core/quality');
   assert.deepStrictEqual(clean({ preset: '__proto__', height: 9, fps: 500, mbps: 1e9 }), { preset: 'sharp', height: 0, fps: 60, mbps: 80, sound: true, speakers: true, sharpen: true });
-  assert.strictEqual(clean(null).mbps, 40);
+  assert.strictEqual(clean(null).mbps, 20);
   assert.strictEqual(restarts(clean({ preset: 'balanced' }), clean({ preset: 'smooth' })), false);
   assert.strictEqual(restarts(clean({ preset: 'sharp' }), clean({ preset: 'smooth' })), true);
 });
@@ -132,4 +132,16 @@ test('parts that could not be sent are asked for again', () => {
   tiles.later(rects, 500);
   assert.deepStrictEqual(tiles.ready(600), []);
   assert.deepStrictEqual(tiles.ready(900), rects);
+});
+
+test('exact pictures go a few at a time, and ones that moved on the way are taken back', () => {
+  const { Tiles } = require('../src/capture/still');
+  const tiles = new Tiles(384, 128);
+  tiles.update([1, 2, 3], 0);
+  const first = tiles.ready(400, 2);
+  assert.deepStrictEqual(first, [[0, 0, 256, 128]]);
+  assert.deepStrictEqual(tiles.changed(first), []);
+  tiles.update([1, 9, 3], 450);
+  assert.deepStrictEqual(tiles.changed(first), [[128, 0, 128, 128]]);
+  assert.deepStrictEqual(tiles.ready(460, 2), [[256, 0, 128, 128]]);
 });

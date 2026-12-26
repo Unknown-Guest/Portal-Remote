@@ -181,6 +181,27 @@ app.whenReady().then(async () => {
     await until('and taken back again', async () => (await corner()) !== 'red', 8000);
     console.log('exact pictures follow the screen');
 
+    // How long a change on the PC's screen takes to show on the other device.
+    {
+      const lamp = new BrowserWindow({ x: 0, y: 0, width: 300, height: 300, frame: false, backgroundColor: '#000000', alwaysOnTop: true, focusable: false });
+      await lamp.loadURL('data:text/html,<body style="margin:0;background:%23000">');
+      await sleep(1500);
+      await run(viewer, `window.lamp={want:null,seen:null};const lv=document.querySelector("video"),lk=document.createElement("canvas");lk.width=lk.height=1;const lg=lk.getContext("2d",{willReadFrequently:true});const look=()=>{lg.drawImage(lv,100,100,1,1,0,0,1,1);const white=lg.getImageData(0,0,1,1).data[0]>128;if(window.lamp.want===white){window.lamp.seen=Date.now();window.lamp.want=null}lv.requestVideoFrameCallback(look)};lv.requestVideoFrameCallback(look);1`);
+      const times = [];
+      for (let i = 0; i < 30; i++) {
+        const white = i % 2 === 0;
+        await run(viewer, `window.lamp={want:${white},seen:null};1`);
+        const at = Date.now();
+        await run(lamp, `document.body.style.background='${white ? '#fff' : '#000'}';1`);
+        const seen = await until('the change to show', () => run(viewer, 'window.lamp.seen'), 8000);
+        times.push(seen - at);
+        await sleep(300 + Math.random() * 300);
+      }
+      lamp.destroy();
+      times.sort((a, b) => a - b);
+      console.log(`delay from PC screen to other device: typical ${times[15]} ms, slowest tenth ${times[27]} ms`);
+    }
+
     // Enlarged beyond the PC's size, the picture is redrawn with sharper edges.
     await run(viewer, `stretch=true;const s=document.querySelector("#stage");s.style.minWidth='2600px';s.style.minHeight='1600px';fitVideo()`);
     await until('enlarged picture drawn', () => run(viewer, '!document.querySelector("#upscale").hidden && !!document.querySelector("#upscale").dataset.drawn'), 10000);

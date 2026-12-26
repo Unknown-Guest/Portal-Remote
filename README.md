@@ -45,7 +45,7 @@ While someone is connected the app stays on the PC's taskbar with a red dot, the
 
 **Sharp when still** (under Picture, on by default) sends the parts of the screen that have stopped moving again as exact pictures, so text is as clear as on the PC. It is off for Smooth and for a lowered resolution.
 
-**Cleaner enlarging** (under Picture, on by default) redraws the picture with sharper edges when it is shown bigger than the PC's screen. It cannot add detail the PC never drew.
+**Cleaner enlarging** (under Picture, on by default) redraws the picture following the direction of its edges, then sharpens it, when it is shown bigger than the PC's screen. It cannot add detail the PC never drew.
 
 **Stretch to fit** (under Picture) is off by default: the PC's screen is never drawn bigger than it is, which would blur it.
 

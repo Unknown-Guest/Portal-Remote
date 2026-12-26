@@ -2,6 +2,10 @@
 // connection is slow, so those parts are sent again as exact pictures, and taken back the moment they change.
 const TILE = 128;
 const WAIT = 350; // how long a part must hold still
+const BATCH = 24; // tiles asked for at once
+// Exact pictures share the line with the video. Sent all at once they queue in front of it, and the picture falls
+// behind, so they are spread out: bytes a second, at home and away.
+const PACE = { home: 1.5e6, away: 2.5e5 };
 
 // Where each plane of a frame keeps its bytes: [bytes per pixel across, pixels per row of bytes]
 const PLANES = {
@@ -46,6 +50,17 @@ class Tiles {
     }
     return out;
   }
+  // Of the parts asked for, those that changed while their picture was on its way.
+  changed(rects) {
+    const out = [];
+    for (const [x, y, w] of rects) {
+      for (let i = 0; i < Math.ceil(w / TILE); i++) {
+        const at = (y / TILE) * this.across + x / TILE + i;
+        if (this.all[at] && !this.all[at].sent) out.push(at);
+      }
+    }
+    return this.rects(out);
+  }
   // Takes the marks of a new frame; answers with the parts that were sent and have now changed.
   update(marks, now) {
     const gone = [];
@@ -67,10 +82,10 @@ class Tiles {
     }
   }
   // The parts that have held still long enough and have not been sent.
-  ready(now) {
+  ready(now, most = Infinity) {
     const picked = [];
     this.all.forEach((tile, i) => {
-      if (tile.sent || tile.mark === null || now - tile.since < WAIT) return;
+      if (picked.length >= most || tile.sent || tile.mark === null || now - tile.since < WAIT) return;
       tile.sent = true;
       picked.push(i);
     });
@@ -79,10 +94,10 @@ class Tiles {
 }
 
 // Watches a copy of the picture being sent. say() reports what changed and what is ready.
-function watchStill(track, say) {
+function watchStill(track, say, away) {
   const copy = track.clone();
   const reader = new MediaStreamTrackProcessor({ track: copy }).readable.getReader();
-  let tiles = null, latest = null, busy = false, stopped = false, compared = 0, waiting = 0;
+  let tiles = null, latest = null, busy = false, stopped = false, compared = 0, waiting = 0, quiet = 0, flying = [];
   const bytes = { buffer: null };
   // While much of the screen is moving there is nothing to send, so it is looked at less often.
   let pace = 50;
@@ -128,16 +143,24 @@ function watchStill(track, say) {
   const timer = setInterval(async () => {
     if (performance.now() - compared >= pace) await compare();
     // One batch at a time, so pictures never pile up on a slow line.
-    if (!tiles || busy || performance.now() < waiting) return;
-    const rects = tiles.ready(performance.now());
+    if (!tiles || busy || performance.now() < Math.max(waiting, quiet)) return;
+    const rects = tiles.ready(performance.now(), BATCH);
     if (!rects.length) return;
     waiting = performance.now() + 4000;
+    flying = rects;
     say({ t: 'still', width: tiles.width, height: tiles.height, rects });
-  }, 100);
+  }, 50);
 
   return {
-    received() { waiting = 0; },
-    later(rects) { tiles?.later(rects, performance.now()); waiting = 0; },
+    // The other device has drawn them. Anything that moved in the meantime is taken back again.
+    received() {
+      waiting = 0;
+      const gone = tiles ? tiles.changed(flying) : [];
+      flying = [];
+      if (gone.length) say({ t: 'still-gone', width: tiles.width, height: tiles.height, rects: gone });
+    },
+    sent(bytes) { quiet = performance.now() + (bytes / (away ? PACE.away : PACE.home)) * 1000; },
+    later(rects) { tiles?.later(rects, performance.now()); waiting = 0; flying = []; },
     stop() {
       stopped = true;
       clearInterval(timer);

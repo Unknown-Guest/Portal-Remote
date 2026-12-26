@@ -1,5 +1,5 @@
 // What the other device may ask of the picture and sound, kept within sensible limits.
-const PRESETS = { sharp: { height: 0, mbps: 40 }, balanced: { height: 0, mbps: 25 }, smooth: { height: 1080, mbps: 20 } };
+const PRESETS = { sharp: { height: 0, mbps: 20 }, balanced: { height: 0, mbps: 15 }, smooth: { height: 1080, mbps: 15 } };
 const HEIGHTS = [0, 1440, 1080, 720];
 
 function clean(q = {}) {

@@ -23,19 +23,19 @@ function stills(canvas, resized, received, changed) {
           return { x, y, image };
         }));
         size(width, height);
-        for (const { x, y, image } of pictures) draw.drawImage(image, x, y);
-        changed();
+        for (const { x, y, image } of pictures) { draw.drawImage(image, x, y); changed([x, y, image.width, image.height]); }
         received();
       });
     },
     gone({ width, height, rects }) {
-      next(() => { size(width, height); for (const r of rects) draw.clearRect(...r); changed(); });
+      next(() => { size(width, height); for (const r of rects) { draw.clearRect(...r); changed(r); } });
     },
     // The pointer is about to move here: make way at once instead of waiting to be told.
     point(p) {
       if (!p || !canvas.width) return;
-      draw.clearRect(p.x * canvas.width - 48, p.y * canvas.height - 48, 144, 144);
-      changed();
+      const near = [Math.round(p.x * canvas.width) - 48, Math.round(p.y * canvas.height) - 48, 144, 144];
+      draw.clearRect(...near);
+      changed(near);
     },
     reset() {
       era++;
