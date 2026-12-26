@@ -3,7 +3,9 @@ function control({ stage, video, typing, send, options }) {
   const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
   const view = { zoom: 1, x: 0, y: 0 };
   const latched = new Set();
-  let onLatch = () => {};
+  let onLatch = () => {}, onState = () => {};
+  // Buttons on this screen that are keeping a mouse button on the PC held down.
+  const held = new Map();
 
   // Where a point on this screen falls on the PC's screen, from 0 to 1. The picture has black bars around it.
   function at(clientX, clientY) {
@@ -51,8 +53,23 @@ function control({ stage, video, typing, send, options }) {
     send({ t: 'wh', dx: e.deltaX * unit, dy: e.deltaY * unit });
   }, { passive: false });
 
+  // --- the mouse buttons on this screen ---
+  const holding = (b) => [...held.values()].includes(b);
+  const down = (b, source) => {
+    if (!holding(b)) send({ t: 'md', b });
+    held.set(source, b);
+    onState();
+  };
+  const up = (b, source) => {
+    if (!held.delete(source)) return;
+    if (!holding(b)) send({ t: 'mu', b });
+    onState();
+  };
+
   // --- touch ---
   let g = null, lastTap = null;
+  // Only the fingers on the picture: one may be resting on a button at the same time.
+  const fingers = (list) => [...list].filter((t) => stage.contains(t.target));
   const spread = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
   const middle = (t) => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 });
   function paint() {
@@ -60,12 +77,15 @@ function control({ stage, video, typing, send, options }) {
     view.x = clamp(view.x, r.width * (1 - view.zoom), 0);
     view.y = clamp(view.y, r.height * (1 - view.zoom), 0);
     video.style.transform = view.zoom > 1 ? `translate(${view.x}px,${view.y}px) scale(${view.zoom})` : '';
+    onState();
   }
+  // Turning the phone changes the room there is; the zoom stays.
+  window.addEventListener('resize', () => { if (view.zoom > 1 && stage.offsetParent) paint(); });
   const drop = () => { if (g?.dragging) send({ t: 'mu', b: 0 }); if (g) g.dragging = false; };
 
   stage.addEventListener('touchstart', (e) => {
     e.preventDefault();
-    const t = e.touches;
+    const t = fingers(e.touches);
     if (!g) {
       const now = performance.now();
       g = { x: t[0].clientX, y: t[0].clientY, lx: t[0].clientX, ly: t[0].clientY, start: now, fingers: 1, moved: false, dragging: false, done: false };
@@ -74,6 +94,7 @@ function control({ stage, video, typing, send, options }) {
       g.hold = setTimeout(() => {
         if (!g || g.moved || g.fingers > 1) return;
         g.done = true;
+        if (held.size) return;
         click(2, options.trackpad ? {} : at(g.x, g.y));
         navigator.vibrate?.(30);
       }, 550);
@@ -88,16 +109,22 @@ function control({ stage, video, typing, send, options }) {
   stage.addEventListener('touchmove', (e) => {
     e.preventDefault();
     if (!g || g.done) return;
-    const t = e.touches;
+    const t = fingers(e.touches);
     if (g.fingers > 1) {
       if (t.length < 2) return;
       const span = spread(t), mid = middle(t);
       if (!g.kind) {
         if (Math.abs(span - g.from) > 24) g.kind = 'zoom';
-        else if (Math.hypot(mid.x - g.midFrom.x, mid.y - g.midFrom.y) > 10) g.kind = 'scroll';
+        // Zoomed in, two fingers move the view; otherwise they scroll the PC.
+        else if (Math.hypot(mid.x - g.midFrom.x, mid.y - g.midFrom.y) > 10) g.kind = view.zoom > 1 ? 'pan' : 'scroll';
         if (g.kind) g.moved = true;
       }
       if (g.kind === 'scroll') send({ t: 'wh', dx: (g.mid.x - mid.x) * 4, dy: (g.mid.y - mid.y) * 4 });
+      if (g.kind === 'pan') {
+        view.x += mid.x - g.mid.x;
+        view.y += mid.y - g.mid.y;
+        paint();
+      }
       if (g.kind === 'zoom') {
         const r = stage.getBoundingClientRect();
         const zoom = clamp(view.zoom * (span / g.span), 1, 5);
@@ -115,7 +142,8 @@ function control({ stage, video, typing, send, options }) {
     if (!g.moved) {
       g.moved = true;
       clearTimeout(g.hold);
-      if (!options.trackpad) { g.dragging = true; send({ t: 'md', b: 0, ...at(g.x, g.y) }); }
+      if (held.size) { /* already held by a button */ }
+      else if (!options.trackpad) { g.dragging = true; send({ t: 'md', b: 0, ...at(g.x, g.y) }); }
       else if (g.canDrag) { g.dragging = true; send({ t: 'md', b: 0 }); }
     }
     if (options.trackpad) send({ t: 'mr', dx: (p.clientX - g.lx) * 1.8, dy: (p.clientY - g.ly) * 1.8 });
@@ -125,10 +153,13 @@ function control({ stage, video, typing, send, options }) {
 
   function lift(e) {
     e.preventDefault();
-    if (!g || e.touches.length) return;
+    if (!g || fingers(e.touches).length) return;
     clearTimeout(g.hold);
     const now = performance.now();
-    if (e.type === 'touchend' && !g.moved && !g.done && now - g.start < 550) {
+    if (e.type === 'touchend' && !g.moved && !g.done && now - g.start < 550 && held.size) {
+      // A click here would let go of the button, so only the pointer moves.
+      if (!options.trackpad) send({ t: 'mm', ...at(g.x, g.y) });
+    } else if (e.type === 'touchend' && !g.moved && !g.done && now - g.start < 550) {
       if (g.fingers === 2) click(2, options.trackpad ? {} : at(g.x, g.y));
       else if (g.fingers === 1) {
         // A second tap close to the first lands on the same spot, so Windows sees a double click.
@@ -168,7 +199,7 @@ function control({ stage, video, typing, send, options }) {
   };
   window.addEventListener('keydown', physical);
   window.addEventListener('keyup', physical);
-  window.addEventListener('blur', () => { send({ t: 'release' }); latched.clear(); onLatch(); });
+  window.addEventListener('blur', () => { send({ t: 'release' }); latched.clear(); held.clear(); onLatch(); onState(); });
 
   // On-screen keyboards do not say which key was pressed, so the typed text is compared instead.
   const PAD = '        ';
@@ -190,9 +221,20 @@ function control({ stage, video, typing, send, options }) {
   typing.addEventListener('compositionend', () => { composing = false; });
   typing.addEventListener('focus', reset);
 
+  const fit = () => { view.zoom = 1; view.x = view.y = 0; paint(); };
   return {
-    press, latch, latched,
+    press, latch, latched, down, up, held, fit,
+    zoomed: () => view.zoom > 1,
     onLatch: (fn) => { onLatch = fn; },
-    reset() { view.zoom = 1; view.x = view.y = 0; paint(); latched.clear(); onLatch(); },
+    onState: (fn) => { onState = fn; },
+    // Lets go of everything. The zoom is kept until Fit is pressed or another screen is chosen.
+    release() {
+      for (const b of new Set(held.values())) send({ t: 'mu', b });
+      held.clear();
+      for (const code of latched) send({ t: 'ku', code });
+      latched.clear();
+      onLatch();
+      onState();
+    },
   };
 }

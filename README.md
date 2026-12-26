@@ -57,6 +57,14 @@ The **Disconnect** button in the PC app logs the device out. Clicked through the
 | Scroll | slide two fingers | slide two fingers |
 | Zoom | pinch | pinch |
 
+While zoomed in, sliding two fingers moves the view. The zoom stays until you press Fit or switch screens.
+
+**Buttons** shows Left, Hold, scroll, Fit and Right on the screen of a phone or tablet. Left and Right stay down while touched; Hold keeps the left button down until pressed again.
+
+## Apps
+
+The home page lists the windows open on the PC, to switch to or close, and the programs in its Start menu and on its desktop, to start or pin. Microsoft Store apps without a shortcut are not listed.
+
 **Game mouse** (computer only) locks the pointer to the picture. Press Esc to release it.
 
 ## Limits

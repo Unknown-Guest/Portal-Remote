@@ -19,6 +19,7 @@ const store = (key, value) => {
   return null;
 };
 const options = { trackpad: store('trackpad') === '1', game: false };
+let mouseButtons = touch && store('buttons') !== '0';
 
 // Picture and sound, remembered on this device.
 const PRESETS = { sharp: { height: 0, mbps: 40 }, balanced: { height: 0, mbps: 25 }, smooth: { height: 1080, mbps: 20 } };
@@ -105,7 +106,7 @@ function open() {
     else if (m.t === 'ice' && m.n === offer) {
       if (pc?.remoteDescription) pc.addIceCandidate(m.candidate).catch(() => {});
       else queued.push(m.candidate);
-    } else if (m.t === 'monitors') { monitors = m.list; monitor = m.current; controls.reset(); drawBar(); fromHome.monitors(); }
+    } else if (m.t === 'monitors') { monitors = m.list; if (m.current !== monitor) controls.fit(); monitor = m.current; controls.release(); drawBar(); fromHome.monitors(); }
     else if (m.t === 'error') $('#status').textContent = m.message;
     else if (m.t === 'bye') ended = m.reason;
     else if (m.t === 'home') { if (view === 'session') back(); }
@@ -257,7 +258,7 @@ function closeScreen() {
   $('#typing').blur();
   if (document.pointerLockElement) document.exitPointerLock();
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  controls.reset();
+  controls.release();
 }
 // --- the bar ---
 function item(name, label, onclick, props = {}) {
@@ -281,6 +282,7 @@ function drawBar() {
         if (!options.game && document.pointerLockElement) document.exitPointerLock();
         drawBar();
       }, { className: options.game ? 'on' : '' }),
+    touch && item('mouse', 'Buttons', () => { mouseButtons = !mouseButtons; store('buttons', mouseButtons ? '1' : '0'); drawMouse(); drawBar(); }, { className: mouseButtons ? 'on' : '' }),
     item('keyboard', 'Keyboard', () => { const t = $('#typing'); if (document.activeElement === t) t.blur(); else t.focus(); }),
     item('keys', 'Keys', () => { $('#keys').hidden = !$('#keys').hidden; drawBar(); }, { className: $('#keys').hidden ? '' : 'on' }),
     item('apps', 'Apps', () => { panel = panel === 'apps' ? '' : 'apps'; clearTimeout(tuck); if (panel) send({ t: 'apps' }); drawPanel(); drawBar(); }, { className: panel === 'apps' ? 'on' : '' }),
@@ -417,6 +419,42 @@ const keyButtons = KEYS.map(([label, code, sticky]) => {
     arrow ? icon(label.toLowerCase()) : document.createTextNode(label));
 });
 $('#keys').append(...keyButtons);
+
+// Mouse buttons for fingers. Left and Right stay down for as long as they are touched; Hold keeps the left one down.
+function mouseKey(label, content, start, end) {
+  const button = el('button', { type: 'button', ariaLabel: label }, content);
+  // Keeps the on-screen keyboard open.
+  button.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+  button.addEventListener('mousedown', (e) => e.preventDefault());
+  button.addEventListener('pointerdown', () => { if (!button.disabled) start(); });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) button.addEventListener(type, () => end?.());
+  button.addEventListener('contextmenu', (e) => e.preventDefault());
+  return button;
+}
+// Held down, scrolling carries on.
+let scrolling = 0;
+const stopScroll = () => clearTimeout(scrolling);
+function scroll(dy, wait = 350) {
+  send({ t: 'wh', dx: 0, dy });
+  stopScroll();
+  scrolling = setTimeout(() => scroll(dy, 90), wait);
+}
+const leftKey = mouseKey('Left click', document.createTextNode('Left'), () => controls.down(0, 'left'), () => controls.up(0, 'left'));
+const holdKey = mouseKey('Hold left button', icon('lock'), () => (controls.held.has('hold') ? controls.up(0, 'hold') : controls.down(0, 'hold')));
+const fitKey = mouseKey('Fit screen', icon('full'), () => controls.fit());
+const rightKey = mouseKey('Right click', document.createTextNode('Right'), () => controls.down(2, 'right'), () => controls.up(2, 'right'));
+$('#mouse').append(leftKey, holdKey, mouseKey('Scroll up', icon('up'), () => scroll(-120), stopScroll),
+  mouseKey('Scroll down', icon('down'), () => scroll(120), stopScroll), fitKey, rightKey);
+function drawMouse() {
+  $('#mouse').hidden = !mouseButtons;
+  if (!mouseButtons) { controls.up(0, 'hold'); stopScroll(); }
+  leftKey.classList.toggle('on', controls.held.has('left'));
+  holdKey.classList.toggle('on', controls.held.has('hold'));
+  rightKey.classList.toggle('on', controls.held.has('right'));
+  fitKey.disabled = !controls.zoomed();
+}
+controls.onState(drawMouse);
+drawMouse();
 controls.onLatch(() => KEYS.forEach(([, code], i) => keyButtons[i].classList.toggle('on', controls.latched.has(code))));
 
 // The on-screen keyboard covers part of the page; the picture shrinks to stay above it.
