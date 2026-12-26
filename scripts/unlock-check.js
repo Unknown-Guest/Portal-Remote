@@ -58,25 +58,32 @@ function code(secret) {
   const picture = (name) => { const f = last('frame'); if (f) fs.writeFileSync(path.join(out, `${name}.jpg`), Buffer.from(f.jpg, 'base64')); };
 
   send({ t: 'status' });
-  await sleep(6000);
+  await sleep(4000);
+  // The ordinary desktop is out of bounds, even with the right code.
+  assert.strictEqual(last('state')?.secure, false, 'an ordinary desktop was taken for a lock screen');
+  send({ t: 'unlock', code: code(secret), name: 'Test' });
+  await sleep(1000);
+  assert.strictEqual(last('denied')?.reason, 'not-locked', 'it allowed control of an ordinary desktop');
+  assert.strictEqual(frames, 0, 'it pictured an ordinary desktop');
+
+  // Lock this machine. (A server asks for Ctrl+Alt+Del first, which a PC does not.)
+  ps("Set-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' DisableCAD 1");
+  run('rundll32.exe', ['user32.dll,LockWorkStation']);
+  await sleep(5000);
   send({ t: 'status' });
   await sleep(500);
-  const state = last('state');
-  assert.ok(state, 'no answer from the service');
-  if (!state.secure) {
-    console.log('NOTE: this machine is not showing a lock or sign-in screen');
-    send({ t: 'unlock', code: code(secret), name: 'Test' });
-    await sleep(1000);
-    assert.strictEqual(last('denied')?.reason, 'not-locked', 'it allowed control of an ordinary desktop');
-  } else {
+  assert.strictEqual(last('state')?.secure, true, 'the lock screen was not noticed');
+  {
     send({ t: 'unlock', code: '000000', name: 'Test' });
     await sleep(1000);
     assert.strictEqual(last('denied')?.reason, 'code', 'a wrong code was not refused');
     assert.strictEqual(frames, 0, 'pictures were sent without a code');
+    // A used period is not accepted twice, so wait for the next code.
+    await sleep(30000 - (Date.now() % 30000) + 500);
     send({ t: 'unlock', code: code(secret), name: 'Test phone' });
     await sleep(5000);
     assert.ok(frames > 0, 'no picture of the screen');
-    picture('1-sign-in-screen');
+    picture('1-lock-screen');
     console.log(`picture: ${last('frame').w}x${last('frame').h}`);
     send({ t: 'key', scan: 0x39, down: true });
     send({ t: 'key', scan: 0x39, down: false });
@@ -94,7 +101,7 @@ function code(secret) {
   }
   socket.destroy();
   await sleep(1000);
-  console.log(fs.readFileSync(`${installed}\\log.txt`, 'utf8'));
+  if (fs.existsSync(`${installed}\\log.txt`)) console.log(fs.readFileSync(`${installed}\\log.txt`, 'utf8'));
   run(exe, ['--remove-quiet']);
   assert.ok(!fs.existsSync(installed), 'not removed');
   console.log('unlock add-on works');

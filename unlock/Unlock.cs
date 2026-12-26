@@ -789,6 +789,7 @@ namespace PortalRemoteUnlock
                         if (t == "desktop")
                         {
                             secure = Channel.Flag(m, "secure");
+                            Log("Session " + session + " is showing " + Channel.Text(m, "name"));
                             if (!secure) End("unlocked");
                             Tell();
                         }
