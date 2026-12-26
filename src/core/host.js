@@ -40,12 +40,13 @@ function publicCandidate(candidate, lanIp, publicIp) {
 }
 
 class Host extends EventEmitter {
-  constructor({ electron, dataDir, backend, filesDir, router = upnp, authority = trusted, power = system.power, lookup = upnp.publicAddress }) {
+  constructor({ electron, dataDir, backend, filesDir, router = upnp, authority = trusted, power = system.power, apps = null, lookup = upnp.publicAddress }) {
     super();
     this.electron = electron;
     this.dataDir = dataDir;
     this.router = router;
     this.power = power;
+    this.apps = apps;
     this.lookup = lookup;
     this.files = new Files(filesDir || path.join(electron.app.getPath('downloads'), 'Portal Remote'));
     this.watching = false; // whether the other device is looking at the screen, or only at its home page
@@ -147,6 +148,8 @@ class Host extends EventEmitter {
     if (m.t === 'preview') return this.preview();
     if (m.t === 'files') return this.sendFiles();
     if (m.t === 'power') return this.doPower(m.action);
+    if (m.t === 'apps') return this.sendApps(true);
+    if (m.t === 'app') return this.doApp(m.act, String(m.id));
     if (m.t === 'clip-set') {
       if (typeof m.s !== 'string') return undefined;
       return this.clipboard(m.s.slice(0, 100000));
@@ -189,6 +192,26 @@ class Host extends EventEmitter {
     this.stopCapture();
     this.stayAwake();
     this.server.send({ t: 'home' });
+  }
+  // What is open, and on asking, everything that can be started.
+  async sendApps(all) {
+    if (!this.apps) return;
+    const { live } = this.server;
+    try {
+      const out = { t: 'apps', running: await this.apps.running() };
+      if (all) out.installed = await this.apps.startable();
+      if (this.server.live === live) this.server.send(out);
+    } catch { /* the list cannot be read right now */ }
+  }
+  async doApp(act, id) {
+    if (!this.apps || !['start', 'focus', 'close'].includes(act)) return;
+    if (act === 'focus') {
+      // Windows lets the program that last sent a key bring a window forward.
+      this.input.backend.virtualKey(0x12, true);
+      this.input.backend.virtualKey(0x12, false);
+    }
+    if (!(await this.apps[act](id))) this.server.send({ t: 'app-failed' });
+    setTimeout(() => this.sendApps(false), act === 'start' ? 2500 : 600);
   }
   sendFiles() { this.server.send({ t: 'files', list: this.files.list() }); }
   // One still picture of the screen, for the home page.

@@ -90,6 +90,63 @@ $('#power').replaceChildren(...POWER.map(([action, text, name]) => {
   return button;
 }));
 
+// --- programs ---
+let running = [], installed = [], everything = false;
+let pinned = [];
+try { pinned = JSON.parse(store('pinned') || '[]'); } catch { /* start with none */ }
+const picture_ = (data) => (data ? el('img', { src: data, alt: '' }) : icon('screen'));
+// One row for each open window: press it to go to it, or close it with two presses.
+function runningRow(w) {
+  const close = el('button', { type: 'button', className: 'danger', ariaLabel: `Close ${w.title}`, title: 'Close' }, icon('close'));
+  let armed = 0;
+  close.onclick = () => {
+    if (!armed) {
+      close.classList.add('armed');
+      close.replaceChildren(icon('check'));
+      armed = setTimeout(() => { armed = 0; close.classList.remove('armed'); close.replaceChildren(icon('close')); }, 3000);
+      return;
+    }
+    clearTimeout(armed);
+    send({ t: 'app', act: 'close', id: w.id });
+  };
+  const show = el('button', { type: 'button', className: 'open' }, picture_(w.icon), el('span', { textContent: w.title }));
+  show.onclick = () => {
+    send({ t: 'app', act: 'focus', id: w.id });
+    if (view === 'home') goToScreen();
+  };
+  return el('div', { className: 'window' }, show, close);
+}
+function program(a) {
+  const pin = el('button', { type: 'button', className: `pin${pinned.includes(a.name) ? ' on' : ''}`, ariaLabel: `Pin ${a.name}`, title: 'Pin' }, icon('pin'));
+  pin.onclick = () => {
+    pinned = pinned.includes(a.name) ? pinned.filter((n) => n !== a.name) : [...pinned, a.name];
+    store('pinned', JSON.stringify(pinned));
+    drawPrograms();
+  };
+  const name = el('span', { textContent: a.name });
+  const start = el('button', { type: 'button', className: 'open' }, picture_(a.icon), name);
+  start.onclick = () => {
+    send({ t: 'app', act: 'start', id: a.id });
+    name.textContent = 'STARTING';
+    setTimeout(() => { name.textContent = a.name; }, 2500);
+  };
+  return el('div', { className: 'program' }, start, pin);
+}
+function drawPrograms() {
+  const text = $('#find').value.trim().toLowerCase();
+  // Pinned ones first. Without a search only a screenful is shown until asked for the rest.
+  const sorted = [...installed].sort((a, b) => pinned.includes(b.name) - pinned.includes(a.name));
+  const match = text ? sorted.filter((a) => a.name.toLowerCase().includes(text)) : sorted;
+  const shown = text || everything ? match : match.slice(0, Math.max(8, pinned.length));
+  $('#programs').replaceChildren(...shown.map(program));
+  $('#all').hidden = !!text || installed.length <= 8;
+  label($('#all'), 'more', everything ? 'Fewer' : `All ${installed.length}`);
+}
+function drawRunning() {
+  $('#running').replaceChildren(...running.map(runningRow));
+  if (panel === 'apps') drawPanel();
+}
+
 function drawSettings() {
   const open = !$('#setup').hidden;
   $('#settings').classList.toggle('on', open);
@@ -109,6 +166,7 @@ const fromHome = {
     send({ t: 'info' });
     send({ t: 'preview' });
     send({ t: 'files' });
+    send({ t: 'apps' });
   },
   lost() {
     $('#offline').textContent = 'CONNECTION LOST';
@@ -123,7 +181,11 @@ const fromHome = {
     if (m.t === 'info') drawInfo(m);
     else if (m.t === 'files') drawFiles(m.list);
     else if (m.t === 'preview') { $('#still').src = `data:image/jpeg;base64,${m.data}`; $('#still').hidden = false; }
-    else if (m.t === 'power-failed') $('#offline').textContent = 'THAT DID NOT WORK';
+    else if (m.t === 'apps') {
+      running = m.running;
+      if (m.installed) { installed = m.installed; drawPrograms(); }
+      drawRunning();
+    } else if (m.t === 'power-failed' || m.t === 'app-failed') $('#offline').textContent = 'THAT DID NOT WORK';
   },
 };
 
@@ -136,7 +198,9 @@ label($('#send'), 'upload', 'Send file');
 $('#leave').onclick = signOut;
 $('#connect').onclick = goToScreen;
 $('#preview').onclick = goToScreen;
-$('#again').onclick = () => { send({ t: 'preview' }); send({ t: 'info' }); send({ t: 'files' }); };
+$('#again').onclick = () => { $('#offline').textContent = ''; send({ t: 'preview' }); send({ t: 'info' }); send({ t: 'files' }); send({ t: 'apps' }); };
+$('#find').oninput = drawPrograms;
+$('#all').onclick = () => { everything = !everything; drawPrograms(); };
 $('#otherscreen').onclick = () => send({ t: 'monitor', i: (monitor + 1) % monitors.length });
 $('#settings').onclick = () => { $('#setup').hidden = !$('#setup').hidden; drawSettings(); };
 $('#send').onclick = () => $('#pick').click();

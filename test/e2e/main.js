@@ -48,7 +48,19 @@ app.whenReady().then(async () => {
   const power = [];
   const filesDir = path.join(dataDir, 'shared');
   backend.virtualKey = rec('virtualKey');
-  const host = new Host({ electron, dataDir, backend, router, filesDir, power: async (action) => { power.push(action); return true; } });
+  const startDir = path.join(dataDir, 'start menu');
+  fs.mkdirSync(startDir, { recursive: true });
+  for (const name of ['Notes.lnk', 'Some Game.url', 'Uninstall Some Game.lnk', 'ignored.txt']) fs.writeFileSync(path.join(startDir, name), '');
+  const opened = [];
+  let windowList = [{ id: '11', title: 'A document - Notes', pid: 1, path: '' }, { id: '22', title: 'Some Game', pid: 2, path: '' }];
+  const { Apps } = require('../../src/core/apps');
+  const apps = new Apps({
+    roots: [startDir],
+    open: async (file) => { opened.push(path.basename(file)); return ''; },
+    icon: async () => '',
+    windows: { list: () => windowList, focus: (id) => { opened.push(`focus ${id}`); return true; }, close: (id) => { windowList = windowList.filter((w) => w.id !== id); return true; } },
+  });
+  const host = new Host({ electron, dataDir, backend, router, filesDir, apps, power: async (action) => { power.push(action); return true; } });
   const api = makeApi({ host, QRCode, updates: { get: () => ({ version: '0.1.1', status: 'Up to date', ready: '' }) }, startup: { get: () => true, set() {} }, copy() {}, openFolder() {} });
   const admin = new BrowserWindow({ width: 1040, height: 900, show: true, webPreferences: { preload: path.join(__dirname, '../../src/host/preload.js') } });
   ipcMain.handle('api', async (_e, name, args) => { try { return { value: await api(name, args) }; } catch (err) { return { error: err.message }; } });
@@ -97,6 +109,16 @@ app.whenReady().then(async () => {
     assert.match(admin.getTitle(), /CONNECTED/);
     const click = (selector) => run(viewer, `document.querySelector(${JSON.stringify(selector)}).click()`);
 
+    // Programs: what is open, closing one with two presses, and starting one.
+    await until('programs', () => run(viewer, 'document.querySelectorAll("#running .window").length===2 && document.querySelectorAll("#programs .program").length===2'), 8000);
+    await click('#running .window .danger');
+    await sleep(300);
+    assert.strictEqual(windowList.length, 2, 'one press closed a program');
+    await click('#running .window .danger');
+    await until('closed', () => run(viewer, 'document.querySelectorAll("#running .window").length===1'), 8000);
+    await click('#programs .program .open');
+    await until('started', () => opened.includes('Notes.lnk'), 5000);
+    console.log('programs work');
     // Media keys, a power button that asks twice, and files both ways.
     log.length = 0;
     await click('#media button[aria-label="Louder"]');

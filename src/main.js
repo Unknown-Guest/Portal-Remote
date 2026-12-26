@@ -36,7 +36,14 @@ function start() {
     dialog.showErrorBox('Portal Remote', `Mouse and keyboard control could not start: ${err.message}`);
     backend = { move() {}, moveBy() {}, button() {}, wheel() {}, key() {}, virtualKey() {}, text() {} };
   }
-  host = new Host({ electron, dataDir, backend });
+  let open = { list: () => [], focus: () => false, close: () => false };
+  if (process.platform === 'win32') open = require('./core/windows').windows();
+  const apps = new (require('./core/apps').Apps)({
+    windows: open,
+    open: (file) => electron.shell.openPath(file),
+    icon: async (file) => (await app.getFileIcon(file, { size: 'normal' })).toDataURL(),
+  });
+  host = new Host({ electron, dataDir, backend, apps });
 
   Menu.setApplicationMenu(null);
   const icon = path.join(__dirname, 'web', 'icon.png');

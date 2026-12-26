@@ -283,6 +283,7 @@ function drawBar() {
       }, { className: options.game ? 'on' : '' }),
     item('keyboard', 'Keyboard', () => { const t = $('#typing'); if (document.activeElement === t) t.blur(); else t.focus(); }),
     item('keys', 'Keys', () => { $('#keys').hidden = !$('#keys').hidden; drawBar(); }, { className: $('#keys').hidden ? '' : 'on' }),
+    item('apps', 'Apps', () => { panel = panel === 'apps' ? '' : 'apps'; clearTimeout(tuck); if (panel) send({ t: 'apps' }); drawPanel(); drawBar(); }, { className: panel === 'apps' ? 'on' : '' }),
     opens('bolt', 'shortcuts', 'Shortcuts'),
     opens('clip', 'clipboard', 'Clipboard'),
     monitors.length > 1 && item('screen', `Screen ${monitor + 1}`, () => send({ t: 'monitor', i: (monitor + 1) % monitors.length })),
@@ -367,7 +368,8 @@ function clipboard(id = 'clip') {
     el('span', { className: 'note label-small' }))];
 }
 function drawPanel() {
-  const make = { picture, shortcuts, clipboard }[panel];
+  // The open windows, to switch between without hunting for the taskbar.
+  const make = { picture, shortcuts, clipboard, apps: () => [el('div', { className: 'running' }, ...running.map(runningRow))] }[panel];
   $('#panel').hidden = !make;
   $('#panel').replaceChildren(...(make ? make() : []));
 }
