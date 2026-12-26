@@ -18,7 +18,7 @@ module.exports = ({ host, updates, QRCode, copy, openFolder, startup, install })
       return { ...state, qr, startup: startup.get(), update: updates.get() };
     },
     retry: () => host.apply(),
-    disconnect: () => host.server.disconnect(),
+    disconnect: () => host.disconnect(),
     copy: (text) => copy(String(text).slice(0, 300)),
     folder: () => openFolder(),
     password: async (password) => {

@@ -49,6 +49,8 @@ class Host extends EventEmitter {
     this.lookup = lookup;
     this.files = new Files(filesDir || path.join(electron.app.getPath('downloads'), 'Portal Remote'));
     this.watching = false; // whether the other device is looking at the screen, or only at its home page
+    this.clickedAt = 0; // when the other device last pressed a mouse button
+    this.sentHome = null;
     this.previewing = false;
     this.authority = authority;
     this.file = path.join(dataDir, 'settings.json');
@@ -168,9 +170,26 @@ class Host extends EventEmitter {
       if (m.n !== this.generation) return undefined;
       return this.toCapture(m.t === 'answer' ? { t: 'answer', sdp: String(m.sdp) } : { t: 'ice', candidate: m.candidate });
     }
+    if (m.t === 'md' && this.watching) this.clickedAt = Date.now();
     return this.input.handle(m);
   }
 
+  // The Disconnect button on the PC. Pressed by somebody at the PC, it ends the connection and the sign-in.
+  // Pressed with the other device's own mouse, it only takes that device back to its home page, still signed in.
+  // A second press always ends it, so a device that keeps clicking cannot hold on to the PC.
+  disconnect() {
+    const { live } = this.server;
+    if (!live) return;
+    const own = this.watching && Date.now() - this.clickedAt < 1500;
+    const again = this.sentHome?.token === live.token && Date.now() - this.sentHome.at < 60000;
+    if (!own || again) { this.server.disconnect(); return; }
+    this.sentHome = { token: live.token, at: Date.now() };
+    this.watching = false;
+    this.input.release();
+    this.stopCapture();
+    this.stayAwake();
+    this.server.send({ t: 'home' });
+  }
   sendFiles() { this.server.send({ t: 'files', list: this.files.list() }); }
   // One still picture of the screen, for the home page.
   async preview() {

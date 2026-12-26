@@ -108,6 +108,7 @@ function open() {
     } else if (m.t === 'monitors') { monitors = m.list; monitor = m.current; controls.reset(); drawBar(); fromHome.monitors(); }
     else if (m.t === 'error') $('#status').textContent = m.message;
     else if (m.t === 'bye') ended = m.reason;
+    else if (m.t === 'home') { if (view === 'session') back(); }
     else if (m.t === 'clip') { const box = $(view === 'session' ? '#clip' : '#homeclip textarea'); if (box) { box.value = m.s; box.select(); navigator.clipboard?.writeText(m.s).catch(() => {}); note('RECEIVED'); } }
     else if (m.t === 'clip-done') note('SENT');
     else if (m.t === 'nosound') { noSound = true; drawBar(); }

@@ -217,6 +217,23 @@ app.whenReady().then(async () => {
     await press('#bar', 'Clipboard');
     viewer.webContents.focus();
     log.length = 0;
+    // Disconnect in the PC app, clicked with the device's own mouse, only takes the device home.
+    const pcDisconnect = () => run(admin, `[...document.querySelectorAll('button')].find((b)=>b.textContent==='Disconnect').click()`);
+    input({ type: 'mouseDown', x: 700, y: 450, button: 'left', clickCount: 1 });
+    input({ type: 'mouseUp', x: 700, y: 450, button: 'left', clickCount: 1 });
+    await until('click', () => Date.now() - host.clickedAt < 1000, 5000);
+    await run(admin, 'draw(true)');
+    await pcDisconnect();
+    await until('sent home', () => run(viewer, '!document.querySelector("#home").hidden'), 8000);
+    assert.ok(host.server.live && !host.capture, 'the device should still be signed in, without the screen');
+    console.log('PC Disconnect clicked from the device goes to its home page');
+    await click('#connect');
+    await until('screen once more', () => run(viewer, 'document.querySelector("video").currentTime>0.3'), 30000);
+    // From here on: pressed by somebody at the PC.
+    host.clickedAt = 0;
+    host.sentHome = null;
+    viewer.webContents.focus();
+    log.length = 0;
     // A key held while disconnecting from the PC must be let go.
     input({ type: 'keyDown', keyCode: 'Shift' });
     await until('shift down', () => log.some((l) => l[1] === 0x2a && l[2]), 5000);

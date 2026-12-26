@@ -49,7 +49,7 @@ test('the public address is offered only for this PC\u2019s own network candidat
 
 test('while a device is connected the PC window can only look and disconnect', async () => {
   let dropped = 0;
-  const host = { server: { live: {}, disconnect: () => dropped++ }, state: () => ({}), auth: { answer: () => true, removeDevice() {} }, emit() {}, set() {} };
+  const host = { server: { live: {} }, disconnect: () => dropped++, state: () => ({}), auth: { answer: () => true, removeDevice() {} }, emit() {}, set() {} };
   const api = makeApi({ host, updates: { get: () => ({}) }, startup: { get: () => false, set() {} } });
   for (const name of ['password', 'answer', 'removeDevice', 'settings', 'authenticatorStart', 'startup']) await assert.rejects(api(name, []), /Disconnect first/);
   await api('disconnect');

@@ -57,7 +57,7 @@ function start() {
     tray.setToolTip(live ? `Portal Remote \u2013 CONNECTED: ${live.device.name}` : 'Portal Remote');
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: 'Open', click: show },
-      ...(live ? [{ label: `Disconnect ${live.device.name}`, click: () => host.server.disconnect() }] : []),
+      ...(live ? [{ label: `Disconnect ${live.device.name}`, click: () => host.disconnect() }] : []),
       { type: 'separator' },
       { label: 'Quit', click: () => app.quit() },
     ]));

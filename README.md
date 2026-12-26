@@ -45,6 +45,8 @@ While someone is connected the app stays on the PC's taskbar with a red dot, the
 
 **Stretch to fit** (under Picture) is off by default: the PC's screen is never drawn bigger than it is, which would blur it.
 
+The **Disconnect** button in the PC app logs the device out. Clicked through the remote screen with the device's own mouse, it only takes that device back to its home page; press it again to log it out.
+
 ## Controls
 
 | | Touch | Trackpad |
