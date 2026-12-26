@@ -10,6 +10,8 @@ If Windows shows "Windows protected your PC", choose **More info**, then **Run a
 
 ## First time
 
+The app's **Guide** page walks through connecting a device, using it away from home and setting up the lock screen add-on.
+
 1. Set a password (12 characters or more).
 2. Scan the code with an authenticator app and type the number it shows.
 3. On the other device, open the **Home** address. The browser warns once, because the certificate is made on your PC: choose **Advanced**, then continue. The fingerprint in the browser should match the one in the app.

@@ -417,9 +417,14 @@ app.whenReady().then(async () => {
     await phoneShot('12-phone-sign-in');
     await run(admin, 'draw(true)');
     await shot(admin, '13-pc-home');
-    for (const [i, name] of [[14, 'Devices'], [15, 'Settings']]) {
+    for (const [i, name] of [[14, 'Devices'], [15, 'Settings'], [16, 'Guide']]) {
       await run(admin, `[...document.querySelectorAll('#nav button')].find((b)=>b.textContent==='${name}').click()`);
       await shot(admin, `${i}-pc-${name.toLowerCase()}`);
+      if (name === 'Guide') {
+        assert.strictEqual(await run(admin, 'document.querySelectorAll(".step").length'), 13);
+        await run(admin, '$("#main").scrollTop = $("#main").scrollHeight');
+        await shot(admin, '17-pc-guide-end');
+      }
     }
     console.log('END TO END PASSED');
   } catch (err) {
