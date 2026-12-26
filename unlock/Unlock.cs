@@ -1063,6 +1063,7 @@ namespace PortalRemoteUnlock
         public static void Dress(Form form, int height)
         {
             form.Text = "Portal Remote Unlock";
+            form.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             form.ClientSize = new Size(460, height);
             form.FormBorderStyle = FormBorderStyle.FixedSingle;
             form.MaximizeBox = false;

@@ -2,7 +2,7 @@ name: Build installer
 
 on:
   push:
-    branches: [main, lockscreen]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
