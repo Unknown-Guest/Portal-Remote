@@ -73,6 +73,10 @@ A game controller on the other device appears as **Pad: desktop** (left stick mo
 
 With **Stats** on (under Picture), **Delay** is how old the picture is when it appears, and **Controls** is how long a message takes to reach the PC and come back.
 
+## On a phone and with files
+
+Drag files onto the home page or the live screen to send them to the PC. A phone stays awake while it is showing the screen. **Add to Home Screen** in the phone's browser gives Portal Remote its own icon; how much of the browser's bars that removes depends on the phone and on whether the certificate is trusted.
+
 ## Apps
 
 The home page lists the windows open on the PC, to switch to or close, and the programs in its Start menu and on its desktop, to start or pin. Microsoft Store apps without a shortcut are not listed.

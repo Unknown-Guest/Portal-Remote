@@ -55,20 +55,42 @@ async function sendFiles(list) {
   if (sending || !list.length) return;
   sending = true;
   $('#send').disabled = true;
-  const bar = $('#progress'), fill = bar.firstElementChild, text = bar.lastElementChild;
-  bar.hidden = false;
+  // Shown on the home page and over the PC's screen, whichever is being looked at.
+  const bars = [$('#progress'), $('#sending')];
+  const show_ = (text, width) => { for (const bar of bars) { bar.lastElementChild.textContent = text; bar.firstElementChild.style.width = width; } };
+  for (const bar of bars) bar.hidden = false;
   let failed = '';
   for (const file of list) {
-    text.textContent = file.name;
-    failed = (await upload(file, (done) => { fill.style.width = `${done * 100}%`; })) || failed;
+    show_(file.name, '0');
+    failed = (await upload(file, (done) => show_(file.name, `${done * 100}%`))) || failed;
   }
-  fill.style.width = failed ? '0' : '100%';
-  text.textContent = failed || 'SENT';
-  setTimeout(() => { if (!sending) bar.hidden = true; }, 4000);
+  show_(failed || 'SENT', failed ? '0' : '100%');
+  setTimeout(() => { if (!sending) for (const bar of bars) bar.hidden = true; }, 4000);
   sending = false;
   $('#send').disabled = false;
   send({ t: 'files' });
 }
+
+// Files dragged anywhere onto the home page or the PC's screen are sent to the PC.
+const carriesFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+let leaving = 0;
+window.addEventListener('dragover', (e) => {
+  if (!carriesFiles(e)) return;
+  // Without this the browser would open a dropped file in place of the page.
+  e.preventDefault();
+  const welcome = view === 'home' || view === 'session';
+  e.dataTransfer.dropEffect = welcome ? 'copy' : 'none';
+  clearTimeout(leaving);
+  $('#drop').hidden = !welcome;
+  // Comes again and again while something is held over the page, and stops when it is taken away.
+  leaving = setTimeout(() => { $('#drop').hidden = true; }, 200);
+});
+window.addEventListener('drop', (e) => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  $('#drop').hidden = true;
+  if (view === 'home' || view === 'session') sendFiles([...e.dataTransfer.files]);
+});
 
 // Power buttons ask to be pressed twice.
 const POWER = [['lock', 'Lock', 'lock'], ['sleep', 'Sleep', 'sleep'], ['restart', 'Restart', 'refresh'], ['shutdown', 'Shut down', 'power']];
@@ -191,6 +213,7 @@ const fromHome = {
 
 for (const h of document.querySelectorAll('h2[data-icon]')) h.prepend(icon(h.dataset.icon));
 label($('#leave'), 'logout', 'Log out');
+$('#drop').append(icon('upload'));
 label($('#connect'), 'screen', 'Control screen');
 label($('#again'), 'refresh', 'Refresh');
 label($('#settings'), 'picture', 'Picture');

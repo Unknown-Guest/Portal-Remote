@@ -6,6 +6,12 @@
 <meta name="theme-color" content="#000000">
 <title>Portal Remote</title>
 <link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="app.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Remote">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="stylesheet" href="base.css">
 <link rel="stylesheet" href="remote.css">
 </head>
@@ -76,6 +82,7 @@
     <canvas id="upscale" hidden></canvas>
     <div id="status"></div>
     <div id="stats" hidden></div>
+    <div id="sending" hidden><div></div><span class="label-small"></span></div>
   </div>
   <div id="top">
     <nav id="bar"></nav>
@@ -86,6 +93,8 @@
   <div id="keys" hidden></div>
   <textarea id="typing" aria-label="Type on the PC" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
 </div>
+
+<div id="drop" hidden></div>
 
 <script src="icons.js"></script>
 <script src="sharp.js"></script>

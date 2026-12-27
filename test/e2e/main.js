@@ -140,6 +140,9 @@ app.whenReady().then(async () => {
     const fetched = await run(viewer, `fetch(document.querySelector('#files .file').getAttribute('href')).then((r)=>r.text())`);
     assert.strictEqual(fetched, 'hello from the device');
     assert.strictEqual(await run(viewer, `fetch('/api/file?name=..%2Fsettings.json').then((r)=>r.status)`), 404);
+    await run(viewer, `window.scrollTo(0,0);window.hovering=setInterval(()=>{const d=new DataTransfer();d.items.add(new File(['x'],'x.txt'));document.body.dispatchEvent(new DragEvent('dragover',{dataTransfer:d,bubbles:true,cancelable:true}))},50);1`);
+    await shot(viewer, '05bb-home-drop');
+    await run(viewer, `clearInterval(window.hovering);1`);
     console.log('home page works: preview, media, power, files');
     await shot(viewer, '05b-device-home');
     await run(admin, 'draw(true)');
@@ -222,6 +225,19 @@ app.whenReady().then(async () => {
     await until('controller release', () => log.slice(before).some((l) => l[0] === 'button' && l[2] === false), 5000);
     await run(viewer, 'navigator.getGamepads=()=>[];1');
     console.log('controller works');
+    // A file dragged onto the PC's screen is sent to the PC.
+    await run(viewer, `window.drag=(type)=>{const d=new DataTransfer();d.items.add(new File(['dragged over'],'dragged.txt'));document.querySelector('#stage').dispatchEvent(new DragEvent(type,{dataTransfer:d,bubbles:true,cancelable:true}))};drag('dragover');1`);
+    assert.ok(await run(viewer, '!document.querySelector("#drop").hidden'));
+    // Kept hovering while the picture of it is taken.
+    await run(viewer, `window.hovering=setInterval(()=>drag('dragover'),50);1`);
+    await shot(viewer, '06b-device-drop');
+    await run(viewer, `clearInterval(window.hovering);1`);
+    await run(viewer, `drag('drop');1`);
+    await until('dragged file', () => run(viewer, 'document.querySelector("#sending span").textContent==="SENT"'), 8000);
+    assert.strictEqual(fs.readFileSync(path.join(filesDir, 'dragged.txt'), 'utf8'), 'dragged over');
+    await shot(viewer, '06c-device-dropped');
+    console.log('dragging a file works');
+    assert.strictEqual(await run(viewer, `fetch('app.webmanifest').then((r)=>r.headers.get('content-type'))`), 'application/manifest+json');
     // The page knows which version it was opened from, so it can fetch itself again after an update.
     assert.strictEqual(await run(viewer, 'built'), require('../../package.json').version);
     await run(admin, 'draw(true)');

@@ -10,7 +10,7 @@ const { isPrivate } = require('./upnp');
 const { pipeline } = require('stream/promises');
 
 const WEB = path.join(__dirname, '..', 'web');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const YEAR = 365 * 86400;
 const cleanIp = (ip = '') => ip.replace(/^::ffff:/, '');
 const isHome = (ip) => ip === '::1' || /^(fe80|f[cd][0-9a-f]{2}):/i.test(ip) || (net.isIPv4(ip) && isPrivate(ip));

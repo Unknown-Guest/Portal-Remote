@@ -39,9 +39,23 @@ const controls = control({ stage: $('#stage'), video: $('#video'), over: $('#sha
 
 // --- signing in ---
 let view = 'form';
+// Keeps a phone or laptop from dimming and locking while the PC's screen is being watched.
+let awake = null, asking = false;
+async function stayAwake() {
+  if (view !== 'session') { awake?.release().catch(() => {}); awake = null; return; }
+  if (asking || (awake && !awake.released) || document.hidden) return;
+  asking = true;
+  awake = await navigator.wakeLock?.request('screen').catch(() => null);
+  asking = false;
+  if (view !== 'session') stayAwake();
+}
+// The browser lets go of it whenever the page is out of sight.
+document.addEventListener('visibilitychange', () => stayAwake());
+
 function show(which, message = '') {
   clearTimeout(poll);
   view = which;
+  stayAwake();
   $('#session').hidden = which !== 'session';
   $('#home').hidden = which !== 'home';
   $('#signin').hidden = which !== 'form' && which !== 'waiting';
