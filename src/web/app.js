@@ -127,6 +127,8 @@ function open() {
     else if (m.t === 'clip-done') note('SENT');
     else if (m.t === 'nosound') { noSound = true; drawBar(); }
     else if (m.t === 'pong') {
+      // There and back through the same path the mouse and keyboard take.
+      if (m.at) controlsMs = Math.round(performance.now() - m.at);
       // The PC has been updated since this page was opened, so the page is fetched again.
       if (built && m.version && m.version !== built) location.reload();
       built = built || m.version || '';
@@ -417,9 +419,19 @@ function drawPanel() {
 }
 
 // --- numbers about the connection ---
-let last = null, pcStats = null;
+let last = null, pcStats = null, controlsMs = null, frameMs = null;
+// How old each frame is by the time it is on this screen: from being captured where the browser can tell,
+// and otherwise only from arriving here.
+function timeFrame() {
+  $('#video').requestVideoFrameCallback?.((_now, f) => {
+    const from = f.captureTime ?? f.receiveTime;
+    if (from !== undefined) frameMs = { name: f.captureTime === undefined ? 'Shown in' : 'Delay', value: Math.max(0, Math.round(f.expectedDisplayTime - from)) };
+  });
+}
 setInterval(async () => {
   if (!showStats || !pc) { $('#stats').hidden = true; return; }
+  send({ t: 'ping', at: performance.now() });
+  timeFrame();
   const report = await pc.getStats().catch(() => null);
   if (!report) return;
   let video = null, pair = null;
@@ -439,7 +451,8 @@ setInterval(async () => {
   const decode = each(video.totalDecodeTime - before.decoding, video.framesDecoded - before.frames);
   const ms = (name, value) => (value === null || value === undefined ? '' : `${name} ${value} ms`);
   const pcSide = pcStats ? [ms('Encode', pcStats.encode), ms('Queue', pcStats.queue), pcStats.encoder, pcStats.held && pcStats.held !== 'none' ? `Limited: ${pcStats.held}` : ''] : [];
-  $('#stats').textContent = [`${video.frameWidth || 0}\u00d7${video.frameHeight || 0}`, `${Math.round((video.framesDecoded - before.frames) / seconds)} FPS`,
+  const timed = frameMs ? `${frameMs.name} ${frameMs.value} ms` : '';
+  $('#stats').textContent = [timed, ms('Controls', controlsMs), `${video.frameWidth || 0}\u00d7${video.frameHeight || 0}`, `${Math.round((video.framesDecoded - before.frames) / seconds)} FPS`,
     `${(((video.bytesReceived - before.bytes) * 8) / seconds / 1e6).toFixed(1)} Mbps`, pair?.currentRoundTripTime !== undefined ? `Network ${Math.round(pair.currentRoundTripTime * 1000)} ms` : '', ms('Buffer', buffer), ms('Decode', decode), ...pcSide].filter(Boolean).join(' \u00b7 ');
 }, 1000);
 async function fullscreen() {

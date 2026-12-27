@@ -12,7 +12,7 @@ const totp = require('../../src/core/totp');
 const { presence } = require('../../src/core/presence');
 
 const { app, BrowserWindow, ipcMain, session, nativeImage, clipboard } = electron;
-app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion');
+require('../../src/core/switches').switches(app.commandLine);
 // The Linux test machine has no graphics card; this lets the enlarging run there.
 if (process.platform === 'linux') {
   app.commandLine.appendSwitch('enable-unsafe-swiftshader');
@@ -197,6 +197,9 @@ app.whenReady().then(async () => {
         times.push(seen - at);
         await sleep(300 + Math.random() * 300);
       }
+      const held = await run(viewer, 'pc.getStats().then((r)=>Math.max(...[...r.values()].filter((s)=>s.type==="inbound-rtp"&&s.kind==="video").map((s)=>s.jitterBufferDelay/s.jitterBufferEmittedCount*1000)))');
+      console.log(`frames held back on the other device: ${held.toFixed(1)} ms`);
+      assert.ok(held < 8, `frames are being held back for ${held} ms`);
       lamp.destroy();
       times.sort((a, b) => a - b);
       console.log(`delay from PC screen to other device: typical ${times[15]} ms, slowest tenth ${times[27]} ms`);
@@ -265,6 +268,7 @@ app.whenReady().then(async () => {
     await press('#bar', 'Picture');
     await run(viewer, `[...document.querySelectorAll('#panel .switch')].find((d)=>d.textContent==='Stats').querySelector('input').click()`);
     await until('numbers about the connection', () => run(viewer, '/FPS/.test(document.querySelector("#stats").textContent)'));
+    await until('delay figures', () => run(viewer, '/(Delay|Shown in) \\d+ ms.*Controls \\d+ ms/.test(document.querySelector("#stats").textContent)'));
     console.log('stats', await run(viewer, 'document.querySelector("#stats").textContent'));
     await shot(viewer, '07-device-picture');
     const first = host.generation;

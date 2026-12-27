@@ -7,8 +7,8 @@ const makeApi = require('./api');
 const { presence } = require('./core/presence');
 
 const { app, BrowserWindow, ipcMain, Menu, Tray, Notification, clipboard, dialog, nativeImage } = electron;
-// Real network addresses are needed to connect to this PC; only this app is affected.
-app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns,CalculateNativeWinOcclusion');
+// Only this app is affected.
+require('./core/switches').switches(app.commandLine);
 
 let win, host, tray, shown, quitting = false;
 const hidden = process.argv.includes('--hidden');

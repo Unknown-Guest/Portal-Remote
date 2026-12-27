@@ -40,6 +40,15 @@ function prefer(transceiver) {
   try { transceiver.setCodecPreferences([...codecs.filter((c) => c.mimeType === first), ...codecs.filter((c) => c.mimeType !== first)]); } catch { /* the default order works too */ }
 }
 
+// Offers the two notes each frame can carry: when to show it, and when it was captured.
+function timing(transceiver) {
+  try {
+    const list = transceiver.getHeaderExtensionsToNegotiate();
+    for (const e of list) if (/\/(playout-delay|abs-capture-time)$/.test(e.uri)) e.direction = 'sendrecv';
+    transceiver.setHeaderExtensionsToNegotiate(list);
+  } catch { /* the picture works without them */ }
+}
+
 // Without these the picture starts blurry while the speed is worked out, and sound is mono.
 function boost(sdp) {
   const start = quality.away ? 1500 : Math.min(12000, Math.round(quality.mbps * 500));
@@ -78,6 +87,7 @@ async function start(generation, wanted) {
     pc.onicecandidate = (e) => { if (e.candidate) main.send({ t: 'ice', candidate: e.candidate.toJSON(), n }); };
     sender = pc.addTrack(track, stream);
     prefer(pc.getTransceivers()[0]);
+    timing(pc.getTransceivers()[0]);
     const [sound] = stream.getAudioTracks();
     if (sound) pc.addTrack(sound, new MediaStream([sound]));
     await pc.setLocalDescription(await pc.createOffer());
@@ -86,6 +96,15 @@ async function start(generation, wanted) {
   } catch (err) {
     main.send({ t: 'error', message: String(err), n });
   }
+}
+
+// Lets go of the screen and sound before this window closes.
+function finish() {
+  still?.stop();
+  still = null;
+  for (const s of pc?.getSenders() || []) s.track?.stop();
+  pc?.close();
+  sender = null;
 }
 
 // What the PC's side of the video is costing, for the numbers shown on the other device.

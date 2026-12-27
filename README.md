@@ -69,6 +69,10 @@ While zoomed in, sliding two fingers moves the view. The zoom stays until you pr
 
 A game controller on the other device appears as **Pad: desktop** (left stick moves the pointer, A and B click) or **Pad: game** (left stick is W A S D, right stick is the mouse, triggers click). The PC receives keys and mouse, so games that need a real controller are not supported.
 
+## Delay
+
+With **Stats** on (under Picture), **Delay** is how old the picture is when it appears, and **Controls** is how long a message takes to reach the PC and come back.
+
 ## Apps
 
 The home page lists the windows open on the PC, to switch to or close, and the programs in its Start menu and on its desktop, to start or pin. Microsoft Store apps without a shortcut are not listed.

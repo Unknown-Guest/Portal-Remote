@@ -140,7 +140,7 @@ class Host extends EventEmitter {
       this.sendMonitors();
       return this.startCapture();
     }
-    if (m.t === 'ping') return this.server.send({ t: 'pong', version });
+    if (m.t === 'ping') return this.server.send({ t: 'pong', version, at: Number(m.at) || 0 });
     if (m.t === 'stop') {
       this.watching = false;
       this.input.release();
@@ -270,14 +270,33 @@ class Host extends EventEmitter {
     win.webContents.on('render-process-gone', () => { if (this.capture === win) { this.capture = null; this.server.disconnect(); } });
     return win;
   }
+  // The capture is told to let go of the screen and sound before its window goes, so that nothing it changed,
+  // such as muting the PC's speakers, is left behind.
+  endCapture() {
+    const win = this.capture;
+    this.capture = null;
+    if (!win) return this.ending;
+    const done = Promise.race([win.webContents.executeJavaScript('finish()').catch(() => {}), new Promise((resolve) => setTimeout(resolve, 500))]);
+    this.ending = done.then(() => win.destroy()).catch(() => {});
+    return this.ending;
+  }
+  // While somebody is watching, this app goes ahead of ordinary programs, or a busy game can starve the picture.
+  hurry(yes) {
+    if (process.platform !== 'win32') return;
+    const level = yes ? os.constants.priority.PRIORITY_ABOVE_NORMAL : os.constants.priority.PRIORITY_NORMAL;
+    for (const { pid } of this.electron.app.getAppMetrics()) {
+      try { os.setPriority(pid, level); } catch { /* one that has just closed */ }
+    }
+  }
   async startCapture() {
     const n = ++this.generation;
-    this.capture?.destroy();
-    this.capture = null;
+    await this.endCapture();
+    if (n !== this.generation) return undefined;
     let win;
     try { win = await this.createCapture(); } catch { return this.server.send({ t: 'error', message: 'SCREEN NOT AVAILABLE' }); }
     if (n !== this.generation || !this.server.live) return win.destroy();
     this.capture = win;
+    this.hurry(true);
     // Capturing needs to look like it was asked for by a click.
     return win.webContents.executeJavaScript(`start(${n}, ${JSON.stringify({ ...this.quality, sound: this.quality.sound && process.platform === 'win32', away: !this.atHome() })})`, true).catch(() => {});
   }
@@ -285,8 +304,8 @@ class Host extends EventEmitter {
   stopCapture() {
     this.generation++;
     this.grab = null;
-    this.capture?.destroy();
-    this.capture = null;
+    this.endCapture();
+    this.hurry(false);
   }
   toCapture(m) { this.capture?.webContents.send('capture', m); }
   // Sends the still parts of the screen as exact pictures.
